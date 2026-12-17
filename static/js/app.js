@@ -588,7 +588,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 </div>
                 <div class="param-field">
                     <label>Duration (Calculated Days)</label>
-                    <input type="number" id="param-duration" value="${initialDuration}" readonly style="background-color: #e2e8f0; cursor: not-allowed;">
+                    <input type="number" id="param-duration" value="${initialDuration}" readonly>
                 </div>
                 <div class="param-field">
                     <label>Budget Level</label>
@@ -600,7 +600,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 </div>
                 <div class="param-field" style="grid-column: 1 / -1;">
                     <label>Interests</label>
-                    <input type="text" id="param-interests" value="${info.interests || ''}">
+                    <textarea id="param-interests" rows="2">${info.interests || ''}</textarea>
                 </div>
                 <div class="param-field">
                     <label>Travelers</label>

@@ -107,6 +107,7 @@ body {
 .chat-feed {
     height: calc(100vh - 180px);
     overflow-y: auto;
+    overflow-x: hidden;
     padding: 24px;
     display: flex;
     flex-direction: column;
@@ -859,6 +860,9 @@ body {
     box-shadow: var(--shadow-md);
     margin-top: 10px;
     width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow: visible;
 }
 
 .param-confirm-card h3 {
@@ -874,7 +878,7 @@ body {
 
 .param-form-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
     margin-bottom: 14px;
 }
@@ -882,8 +886,11 @@ body {
 @media (max-width: 600px) {
     .param-form-grid { grid-template-columns: 1fr; }
 }
+@media (max-width: 380px) {
+    .param-form-grid { grid-template-columns: 1fr; }
+}
 
-.param-field { display: flex; flex-direction: column; gap: 4px; }
+.param-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .param-field label {
     font-size: 11px;
     font-weight: 600;
@@ -892,7 +899,7 @@ body {
     letter-spacing: 0.5px;
 }
 
-.param-field input, .param-field select {
+.param-field input, .param-field select, .param-field textarea {
     padding: 8px 12px;
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
@@ -901,9 +908,28 @@ body {
     background: rgba(255,255,255,0.03);
     transition: border-color 0.2s, box-shadow 0.2s;
     outline: none;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    min-width: 0;
 }
 
-.param-field input:focus, .param-field select:focus {
+.param-field input:read-only, .param-field input:disabled {
+    background: rgba(255,255,255,0.06);
+    color: var(--text-muted);
+    cursor: not-allowed;
+    border-color: var(--border-color);
+    opacity: 1;
+    -webkit-text-fill-color: var(--text-muted);
+}
+
+.param-field textarea {
+    resize: vertical;
+    min-height: 36px;
+    font-family: inherit;
+}
+
+.param-field input:focus, .param-field select:focus, .param-field textarea:focus {
     border-color: var(--accent);
     box-shadow: 0 0 0 2px var(--accent-glow);
     background: rgba(255,255,255,0.05);
