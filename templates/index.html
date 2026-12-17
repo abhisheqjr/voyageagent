@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI-Powered Travel Planner Dashboard</title>
+    <!-- Premium Google Fonts: Inter and Outfit -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- FontAwesome for Premium Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Main Style Link -->
+    <link rel="stylesheet" href="/static/css/style.css?v=3">
+    
+    <style>
+        /* Modern Fixed Account Menu Button & Dropdown */
+        .account-menu-container {
+            position: fixed;
+            top: 12px;
+            right: 12px;
+            z-index: 9999;
+            font-family: 'Inter', sans-serif;
+        }
+        .account-menu-btn {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 12px;
+            background: #1a1a2e;
+            color: #f1f1f8;
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 8px;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+            transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .account-menu-btn:hover {
+            background: #1f1f35;
+            border-color: rgba(129,140,248,0.2);
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+        }
+        .account-menu-btn .avatar-icon {
+            font-size: 15px;
+            color: #818cf8;
+        }
+        .account-menu-btn .chevron-icon {
+            font-size: 9px;
+            color: #9ca3af;
+            transition: transform 0.2s ease;
+        }
+        .account-menu-container.active .chevron-icon {
+            transform: rotate(180deg);
+        }
+        .account-dropdown {
+            position: absolute;
+            top: calc(100% + 6px);
+            right: 0;
+            background: #1a1a2e;
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 10px;
+            width: 150px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            display: none;
+            flex-direction: column;
+            overflow: hidden;
+            animation: slideDownMenu 0.2s ease-out forwards;
+            transform-origin: top right;
+        }
+        @keyframes slideDownMenu {
+            from { opacity: 0; transform: scale(0.95) translateY(-5px); }
+            to { opacity: 1; transform: scale(1) translateY(0); }
+        }
+        .account-dropdown.show {
+            display: flex;
+        }
+        .dropdown-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 14px;
+            background: none;
+            border: none;
+            width: 100%;
+            text-align: left;
+            font-size: 12px;
+            font-weight: 500;
+            color: #d1d5db;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        .dropdown-item:hover {
+            background: rgba(255,255,255,0.05);
+            color: #f1f1f8;
+        }
+        .dropdown-item.logout-item {
+            color: #f87171;
+        }
+        .dropdown-item.logout-item:hover {
+            background: rgba(239,68,68,0.08);
+            color: #ef4444;
+        }
+        .dropdown-divider {
+            border: 0;
+            height: 1px;
+            background: rgba(255,255,255,0.06);
+            margin: 0;
+        }
+
+        /* Premium Account Modal Styling */
+        .account-modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(15, 23, 42, 0.35);
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+            display: none;
+            justify-content: center;
+            align-items: center;
+            z-index: 10000;
+            animation: fadeInOverlay 0.2s ease-out forwards;
+        }
+        .account-modal-card {
+            background: #1a1a2e;
+            padding: 24px;
+            border-radius: 14px;
+            width: 90%;
+            max-width: 350px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+            border: 1px solid rgba(255,255,255,0.08);
+            animation: scaleInCard 0.25s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+            position: relative;
+        }
+        .account-modal-header {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 18px;
+        }
+        .account-modal-header i {
+            font-size: 18px;
+            color: #818cf8;
+            background: rgba(129,140,248,0.1);
+            padding: 6px;
+            border-radius: 6px;
+        }
+        .account-modal-header h3 {
+            font-family: 'Outfit', sans-serif;
+            font-size: 16px;
+            font-weight: 700;
+            color: #f1f1f8;
+            margin: 0;
+        }
+        .account-form-group {
+            margin-bottom: 12px;
+            position: relative;
+        }
+        .account-form-group label {
+            display: block;
+            font-size: 11px;
+            font-weight: 600;
+            color: #9ca3af;
+            margin-bottom: 4px;
+        }
+        .account-input-wrapper {
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+        .account-input-wrapper i.prefix-icon {
+            position: absolute;
+            left: 10px;
+            color: #6b7280;
+            font-size: 13px;
+        }
+        .account-input-wrapper input {
+            width: 100%;
+            padding: 8px 10px 8px 30px;
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 6px;
+            font-family: 'Inter', sans-serif;
+            font-size: 12.5px;
+            color: #f1f1f8;
+            background-color: rgba(255,255,255,0.04);
+            transition: all 0.2s;
+        }
+        .account-input-wrapper input:focus {
+            outline: none;
+            border-color: #818cf8;
+            background-color: rgba(255,255,255,0.06);
+            box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.15);
+        }
+        .account-input-wrapper input:disabled {
+            background-color: rgba(255,255,255,0.02);
+            color: #6b7280;
+            cursor: not-allowed;
+            border-color: rgba(255,255,255,0.04);
+        }
+        .account-input-wrapper .input-right-icon {
+            position: absolute;
+            right: 10px;
+            color: #6b7280;
+            cursor: pointer;
+            font-size: 13px;
+        }
+        .account-modal-error {
+            background-color: rgba(239,68,68,0.1);
+            border: 1px solid rgba(239, 68, 68, 0.2);
+            color: #f87171;
+            padding: 8px 10px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 500;
+            display: none;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 12px;
+        }
+        .account-btn-save {
+            flex: 1;
+            padding: 8px 12px;
+            background: linear-gradient(135deg, #6366f1, #818cf8);
+            color: #ffffff;
+            border: none;
+            border-radius: 6px;
+            font-family: 'Inter', sans-serif;
+            font-size: 12.5px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            box-shadow: 0 2px 10px rgba(99,102,241,0.3);
+        }
+        .account-btn-save:hover {
+            box-shadow: 0 4px 15px rgba(99,102,241,0.4);
+        }
+        .account-modal-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 20px;
+        }
+
+        /* Centered Logout Modal styling */
+        .logout-modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(15, 23, 42, 0.35);
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+            display: none;
+            justify-content: center;
+            align-items: center;
+            z-index: 10000;
+            animation: fadeInOverlay 0.2s ease-out forwards;
+        }
+        .logout-modal-card {
+            background: #1a1a2e;
+            padding: 24px;
+            border-radius: 14px;
+            width: 90%;
+            max-width: 320px;
+            text-align: center;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+            border: 1px solid rgba(255,255,255,0.08);
+            animation: scaleInCard 0.25s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+        }
+        .logout-modal-icon {
+            width: 44px;
+            height: 44px;
+            background: rgba(239,68,68,0.1);
+            color: #f87171;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            margin: 0 auto 12px auto;
+            border: 1px solid rgba(239, 68, 68, 0.15);
+        }
+        .logout-modal-card h3 {
+            font-family: 'Outfit', sans-serif;
+            font-size: 18px;
+            font-weight: 700;
+            color: #f1f1f8;
+            margin-bottom: 8px;
+        }
+        .logout-modal-card p {
+            font-family: 'Inter', sans-serif;
+            font-size: 12.5px;
+            color: #9ca3af;
+            margin-bottom: 20px;
+            line-height: 1.5;
+        }
+        .logout-modal-actions {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+        }
+        .modal-btn-cancel {
+            flex: 1;
+            padding: 9px 15px;
+            background: rgba(255,255,255,0.05);
+            color: #d1d5db;
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 8px;
+            font-family: 'Inter', sans-serif;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .modal-btn-cancel:hover {
+            background: rgba(255,255,255,0.1);
+            color: #f1f1f8;
+            border-color: rgba(255,255,255,0.15);
+        }
+        .modal-btn-confirm {
+            flex: 1;
+            padding: 9px 15px;
+            background: #ef4444;
+            color: #ffffff;
+            border: none;
+            border-radius: 8px;
+            font-family: 'Inter', sans-serif;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            text-decoration: none;
+            display: inline-block;
+            transition: all 0.2s ease;
+            box-shadow: 0 2px 4px rgba(239, 68, 68, 0.15);
+        }
+        .modal-btn-confirm:hover {
+            background: #dc2626;
+            box-shadow: 0 6px 12px rgba(220, 38, 38, 0.35);
+        }
+
+        @keyframes fadeInOverlay {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+        @keyframes scaleInCard {
+            from { transform: scale(0.9) translateY(20px); opacity: 0; }
+            to { transform: scale(1) translateY(0); opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Premium Account Dropdown on Top Right -->
+    <div class="account-menu-container" id="accountMenuContainer">
+        <button class="account-menu-btn" onclick="toggleAccountDropdown()" id="accountMenuBtn">
+            <i class="fa-solid fa-circle-user avatar-icon"></i>
+            <span id="headerUsername">Account</span>
+            <i class="fa-solid fa-chevron-down chevron-icon"></i>
+        </button>
+        <div class="account-dropdown" id="accountDropdown">
+            <button class="dropdown-item" onclick="openAccountModal()">
+                <i class="fa-solid fa-user-gear"></i> Account
+            </button>
+            <hr class="dropdown-divider">
+            <button class="dropdown-item logout-item" onclick="showLogoutModal()">
+                <i class="fa-solid fa-right-from-bracket"></i> Logout
+            </button>
+        </div>
+    </div>
+
+    <!-- Account Details & Editing Modal -->
+    <div id="accountModal" class="account-modal-overlay" onclick="handleAccountOverlayClick(event)">
+        <div class="account-modal-card">
+            <!-- Close button -->
+            <button onclick="closeAccountModal()" style="position: absolute; top: 12px; right: 12px; border: none; background: none; font-size: 14px; color: #64748b; cursor: pointer;"><i class="fa-solid fa-xmark"></i></button>
+            
+            <!-- Standard Edit Form View -->
+            <div id="accountModalView">
+                <div class="account-modal-header">
+                    <i class="fa-solid fa-user-gear"></i>
+                    <h3>Account Settings</h3>
+                </div>
+                
+                <div class="account-modal-error" id="accountModalError">
+                    <i class="fa-solid fa-circle-exclamation"></i>
+                    <span id="accountModalErrorMsg">Error message</span>
+                </div>
+                
+                <form id="accountEditForm" onsubmit="handleAccountSubmit(event)">
+                    <div class="account-form-group">
+                        <label for="accUsername">Username</label>
+                        <div class="account-input-wrapper">
+                            <i class="fa-solid fa-user prefix-icon"></i>
+                            <input type="text" id="accUsername" required autocomplete="username" disabled>
+                            <i class="fa-solid fa-pencil input-right-icon" id="accUsernameEditIcon" onclick="enableUsernameEditing()" style="cursor: pointer;" title="Edit username"></i>
+                        </div>
+                    </div>
+                    
+                    <div class="account-form-group">
+                        <label for="accEmail">Email Address</label>
+                        <div class="account-input-wrapper">
+                            <i class="fa-solid fa-envelope prefix-icon"></i>
+                            <input type="email" id="accEmail" disabled style="background-color: #f1f5f9; color: #64748b; cursor: not-allowed;">
+                            <i class="fa-solid fa-lock input-right-icon" style="cursor: not-allowed; opacity: 0.6;" title="Email cannot be changed"></i>
+                        </div>
+                    </div>
+                    
+                    <!-- Password View Group (Starts visible) -->
+                    <div class="account-form-group" id="accPasswordViewGroup">
+                        <label>Password</label>
+                        <div class="account-input-wrapper">
+                            <i class="fa-solid fa-lock prefix-icon"></i>
+                            <input type="password" id="accPasswordMasked" value="********" disabled style="background-color: #f1f5f9; color: #64748b; cursor: not-allowed;">
+                            <i class="fa-solid fa-pencil input-right-icon" id="accPasswordEditIcon" onclick="enablePasswordEditing()" style="cursor: pointer;" title="Edit password"></i>
+                        </div>
+                    </div>
+
+                    <!-- Password Edit Group (Starts hidden) -->
+                    <div id="accPasswordEditGroup" style="display: none;">
+                        <div class="account-form-group">
+                            <label for="accNewPassword">New Password</label>
+                            <div class="account-input-wrapper">
+                                <i class="fa-solid fa-lock prefix-icon"></i>
+                                <input type="password" id="accNewPassword" placeholder="Enter new password" autocomplete="new-password">
+                                <i class="fa-solid fa-eye input-right-icon" id="accNewPasswordToggle" onclick="toggleAccNewPasswordVisibility()"></i>
+                            </div>
+                        </div>
+                        <div class="account-form-group">
+                            <label for="accConfirmPassword">Confirm New Password</label>
+                            <div class="account-input-wrapper">
+                                <i class="fa-solid fa-shield prefix-icon"></i>
+                                <input type="password" id="accConfirmPassword" placeholder="Confirm new password" autocomplete="new-password">
+                                <i class="fa-solid fa-eye input-right-icon" id="accConfirmPasswordToggle" onclick="toggleAccConfirmPasswordVisibility()"></i>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="account-modal-actions">
+                        <button type="submit" class="account-btn-save" id="btnAccountSave">
+                            <i class="fa-solid fa-floppy-disk"></i> Save Changes
+                        </button>
+                        <button type="button" class="modal-btn-cancel" onclick="closeAccountModal()">Cancel</button>
+                    </div>
+                </form>
+            </div>
+            
+            <!-- OTP Verification View -->
+            <div id="accountOtpView" style="display: none;">
+                <div class="account-modal-header">
+                    <i class="fa-solid fa-shield-halved" style="color: #10b981; background: #ecfdf5;"></i>
+                    <h3>Verify Changes</h3>
+                </div>
+                
+                <p style="font-size: 12px; color: #64748b; line-height: 1.5; margin-bottom: 16px; margin-top: 0; text-align: center;">
+                    We have sent a 6-digit verification code to your email. Enter it below to save changes.
+                </p>
+                
+                <div class="account-modal-error" id="accountOtpError" style="margin-bottom: 12px;">
+                    <i class="fa-solid fa-circle-exclamation"></i>
+                    <span id="accountOtpErrorMsg">Invalid verification code.</span>
+                </div>
+                
+                <form id="accountOtpForm" onsubmit="handleAccountOtpSubmit(event)">
+                    <div class="account-form-group" style="text-align: center;">
+                        <label for="accOtpCode" style="display: block; text-align: center;">6-Digit Verification Code</label>
+                        <div class="account-input-wrapper" style="justify-content: center;">
+                            <input type="text" id="accOtpCode" required max-length="6" placeholder="" autocomplete="one-time-code" style="letter-spacing: 4px; text-align: center; font-size: 16px; font-weight: 700; padding: 10px;">
+                        </div>
+                    </div>
+                    
+                    <div class="account-modal-actions">
+                        <button type="button" class="modal-btn-cancel" onclick="showAccountEditForm()">Back</button>
+                        <button type="submit" class="account-btn-save" id="btnAccountOtpVerify" style="background-color: #10b981;">
+                            <i class="fa-solid fa-circle-check"></i> Verify & Save
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Logout Confirmation Modal -->
+    <div id="logoutModal" class="logout-modal-overlay" onclick="handleOverlayClick(event)">
+        <div class="logout-modal-card">
+            <div class="logout-modal-icon">
+                <i class="fa-solid fa-right-from-bracket"></i>
+            </div>
+            <h3>Confirm Logout</h3>
+            <p>Are you sure you want to log out of your travel planner dashboard?</p>
+            <div class="logout-modal-actions">
+                <button class="modal-btn-cancel" onclick="closeLogoutModal()">Cancel</button>
+                <a href="/logout" class="modal-btn-confirm">Logout</a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Premium Dashboard Grid Container -->
+    <div class="dashboard-container">
+        
+        <!-- SIDEBAR LEFT: Chatbot Interface -->
+        <aside class="chat-sidebar">
+            <header class="chat-header">
+                <div class="brand-logo" style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <i class="fa-solid fa-compass-drafting logo-icon"></i>
+                        <div>
+                            <h1>VoyageAgent</h1>
+                            <span class="sub-status">Agentic AI Travel Planner</span>
+                        </div>
+                    </div>
+                    <div class="header-actions" style="display: flex; gap: 10px; align-items: center;">
+                        <button id="btn-history" class="icon-btn" title="Chat History"><i class="fa-solid fa-clock-rotate-left"></i></button>
+                        <button id="btn-new-chat" class="icon-btn" title="New Chat"><i class="fa-solid fa-pen-to-square"></i></button>
+                    </div>
+                </div>
+            </header>
+
+            <!-- History Overlay Panel -->
+            <div id="history-panel" class="history-panel hidden">
+                <div class="history-header">
+                    <h2>Past Conversations</h2>
+                    <button id="btn-close-history" class="icon-btn"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+                <div class="history-list" id="history-list">
+                    <!-- Session items will be dynamically injected here -->
+                </div>
+            </div>
+
+            <!-- Message feed scroll-pane -->
+            <div class="chat-feed" id="chatFeed">
+                <!-- Greeting message -->
+                <div class="chat-bubble bot">
+                    <p>Welcome! Tell me about your dream getaway (e.g., destination, budget, length, and interests) to build an amazing visual plan for you!</p>
+                </div>
+            </div>
+
+            <!-- Chat inputs footer -->
+            <footer class="chat-footer">
+                <form id="chatForm" class="input-container">
+                    <textarea id="userInput" placeholder="Tell me more about your preferences..." required autocomplete="off" rows="1"></textarea>
+                    <button type="submit" class="send-btn" id="sendBtn">
+                        <i class="fa-solid fa-paper-plane"></i>
+                    </button>
+                </form>
+            </footer>
+        </aside>
+
+        <!-- MAIN PANEL RIGHT: Visual High-Fidelity Itinerary Display -->
+        <main class="itinerary-display">
+
+            <div class="display-welcome" id="displayWelcome">
+                <div class="welcome-card">
+                    <i class="fa-solid fa-map-location-dot welcome-icon"></i>
+                    <h2>Your Travel Board</h2>
+                    <p>Enter your travel desires on the chat sidebar. Your highly detailed timeline, hotel features, and top dining recommendations will display beautifully right here!</p>
+                </div>
+            </div>
+
+            <!-- Dynamic Itinerary Output Content -->
+            <div class="itinerary-wrapper hidden" id="itineraryWrapper">
+                
+                <!-- Destination Banner Header -->
+                <header class="itinerary-hero" id="itineraryHero">
+                    <div class="hero-content">
+                        <span class="date-badge" id="itineraryDuration"></span>
+                        <h2 id="itineraryTitle"></h2>
+                        <div class="meta-row">
+                            <span class="budget-badge" id="itineraryBudget"></span>
+                            <span class="budget-badge" id="itineraryCostEst" style="background: rgba(34, 197, 94, 0.15); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.3);"></span>
+                            <button class="pdf-btn" id="downloadPdfBtn">
+                                <i class="fa-solid fa-cloud-arrow-down"></i> Download PDF
+                            </button>
+                        </div>
+                    </div>
+                </header>
+
+                <!-- Section 1: Getting There (Transport) -->
+                <section class="itinerary-section transport-section" id="sectionTransport">
+                    <h3 class="section-title"><i class="fa-solid fa-plane-departure"></i> Getting There</h3>
+                    <div class="transport-grid" id="transportGrid"></div>
+                </section>
+
+                <!-- Section 1b: Getting Back (Return Transport) -->
+                <section class="itinerary-section transport-section" id="returnTransportSection" style="display:none;">
+                    <h3 class="section-title"><i class="fa-solid fa-plane-arrival"></i> Getting Back</h3>
+                    <div class="transport-grid" id="returnTransportGrid"></div>
+                </section>
+
+                <!-- Section 2: Where to Stay (Hotels) -->
+                <section class="itinerary-section stay-options-section" id="sectionHotels">
+                    <h3 class="section-title"><i class="fa-solid fa-hotel"></i> Where to Stay</h3>
+                    <div class="hotels-grid" id="hotelsGrid"></div>
+                </section>
+
+                <!-- Section 3: Local Food & Famous Restaurants -->
+                <section class="itinerary-section food-options-section" id="sectionFood">
+                    <h3 class="section-title"><i class="fa-solid fa-utensils"></i> Famous Food & Dining</h3>
+                    <div class="food-grid" id="foodGrid"></div>
+                </section>
+
+                <!-- Section 4: Attractions & Spots to Visit -->
+                <section class="itinerary-section attractions-options-section" id="sectionAttractions">
+                    <h3 class="section-title"><i class="fa-solid fa-camera-retro"></i> Top Spots to Visit</h3>
+                    <div class="attractions-grid" id="attractionsGrid"></div>
+                </section>
+
+                <!-- Section 5: Day-by-Day Plan -->
+                <section class="itinerary-section timeline-section" id="sectionTimeline">
+                    <h3 class="section-title"><i class="fa-solid fa-route"></i> Day-by-Day Proposed Plan</h3>
+                    <div class="timeline-container" id="timelineContainer"></div>
+                </section>
+
+            </div>
+        </main>
+    </div>
+
+    <!-- Modal & Account Menu scripts -->
+    <script>
+        // Global state details
+        let currentUserEmail = "";
+
+        // Page load: fetch user details
+        document.addEventListener("DOMContentLoaded", () => {
+            loadAccountHeaderDetails();
+            
+            // Close dropdown if user clicks outside of it
+            window.addEventListener("click", (e) => {
+                const container = document.getElementById("accountMenuContainer");
+                const dropdown = document.getElementById("accountDropdown");
+                if (container && !container.contains(e.target)) {
+                    dropdown.classList.remove("show");
+                    container.classList.remove("active");
+                }
+            });
+        });
+
+        async function loadAccountHeaderDetails() {
+            try {
+                const res = await fetch("/api/account/details");
+                if (res.ok) {
+                    const data = await res.json();
+                    document.getElementById("headerUsername").textContent = data.username;
+                    currentUserEmail = data.email;
+                }
+            } catch (e) {
+                console.error("Failed to load header user details", e);
+            }
+        }
+
+        // Account Dropdown Toggle
+        function toggleAccountDropdown() {
+            const container = document.getElementById("accountMenuContainer");
+            const dropdown = document.getElementById("accountDropdown");
+            dropdown.classList.toggle("show");
+            container.classList.toggle("active");
+        }
+
+        // Logout Confirmation Modal
+        function showLogoutModal() {
+            // Close dropdown first
+            document.getElementById("accountDropdown").classList.remove("show");
+            document.getElementById("accountMenuContainer").classList.remove("active");
+            
+            document.getElementById('logoutModal').style.display = 'flex';
+        }
+        function closeLogoutModal() {
+            document.getElementById('logoutModal').style.display = 'none';
+        }
+        function handleOverlayClick(e) {
+            if (e.target.id === 'logoutModal') {
+                closeLogoutModal();
+            }
+        }
+
+        // Editing state flags
+        let isUsernameEditing = false;
+        let isPasswordEditing = false;
+
+        function enableUsernameEditing() {
+            const usernameInput = document.getElementById("accUsername");
+            const editIcon = document.getElementById("accUsernameEditIcon");
+            
+            isUsernameEditing = true;
+            usernameInput.disabled = false;
+            usernameInput.focus();
+            usernameInput.select();
+            editIcon.className = "fa-solid fa-check input-right-icon";
+            editIcon.style.color = "#10b981";
+            editIcon.title = "Username editing active";
+        }
+
+        function enablePasswordEditing() {
+            isPasswordEditing = true;
+            document.getElementById("accPasswordViewGroup").style.display = "none";
+            document.getElementById("accPasswordEditGroup").style.display = "block";
+            document.getElementById("accNewPassword").focus();
+        }
+
+        function toggleAccNewPasswordVisibility() {
+            const pwdInput = document.getElementById("accNewPassword");
+            const toggleIcon = document.getElementById("accNewPasswordToggle");
+            if (pwdInput.type === "password") {
+                pwdInput.type = "text";
+                toggleIcon.className = "fa-solid fa-eye-slash input-right-icon";
+            } else {
+                pwdInput.type = "password";
+                toggleIcon.className = "fa-solid fa-eye input-right-icon";
+            }
+        }
+
+        function toggleAccConfirmPasswordVisibility() {
+            const pwdInput = document.getElementById("accConfirmPassword");
+            const toggleIcon = document.getElementById("accConfirmPasswordToggle");
+            if (pwdInput.type === "password") {
+                pwdInput.type = "text";
+                toggleIcon.className = "fa-solid fa-eye-slash input-right-icon";
+            } else {
+                pwdInput.type = "password";
+                toggleIcon.className = "fa-solid fa-eye input-right-icon";
+            }
+        }
+
+        // Account Settings Modal
+        async function openAccountModal() {
+            // Close dropdown first
+            document.getElementById("accountDropdown").classList.remove("show");
+            document.getElementById("accountMenuContainer").classList.remove("active");
+
+            // Reset errors
+            document.getElementById("accountModalError").style.display = "none";
+            document.getElementById("accountOtpError").style.display = "none";
+            
+            // Reset edit flags
+            isUsernameEditing = false;
+            isPasswordEditing = false;
+
+            // Reset inputs & view
+            const usernameInput = document.getElementById("accUsername");
+            usernameInput.disabled = true;
+            usernameInput.value = "Loading...";
+            
+            const editIcon = document.getElementById("accUsernameEditIcon");
+            editIcon.className = "fa-solid fa-pencil input-right-icon";
+            editIcon.style.color = "";
+            editIcon.title = "Edit username";
+
+            document.getElementById("accEmail").value = "Loading...";
+            
+            document.getElementById("accPasswordViewGroup").style.display = "block";
+            document.getElementById("accPasswordEditGroup").style.display = "none";
+            document.getElementById("accNewPassword").value = "";
+            document.getElementById("accConfirmPassword").value = "";
+
+            // Switch to form view
+            showAccountEditForm();
+
+            // Open overlay
+            document.getElementById('accountModal').style.display = 'flex';
+
+            try {
+                const res = await fetch("/api/account/details");
+                if (res.ok) {
+                    const data = await res.json();
+                    document.getElementById("accUsername").value = data.username;
+                    document.getElementById("accEmail").value = data.email;
+                    currentUserEmail = data.email;
+                } else {
+                    document.getElementById("accountModalErrorMsg").textContent = "Failed to load account details.";
+                    document.getElementById("accountModalError").style.display = "flex";
+                }
+            } catch (e) {
+                document.getElementById("accountModalErrorMsg").textContent = "Error loading details.";
+                document.getElementById("accountModalError").style.display = "flex";
+            }
+        }
+
+        function closeAccountModal() {
+            document.getElementById('accountModal').style.display = 'none';
+        }
+
+        function handleAccountOverlayClick(e) {
+            if (e.target.id === 'accountModal') {
+                closeAccountModal();
+            }
+        }
+
+        // Switch panel views
+        function showAccountOtpView() {
+            document.getElementById("accountModalView").style.display = "none";
+            document.getElementById("accountOtpView").style.display = "block";
+        }
+
+        function showAccountEditForm() {
+            document.getElementById("accountOtpView").style.display = "none";
+            document.getElementById("accountModalView").style.display = "block";
+        }
+
+        // Handle Form Submit (Requests OTP changes)
+        async function handleAccountSubmit(e) {
+            e.preventDefault();
+            
+            const username = document.getElementById("accUsername").value.trim();
+            const btnSave = document.getElementById("btnAccountSave");
+            const errBanner = document.getElementById("accountModalError");
+            const errBannerMsg = document.getElementById("accountModalErrorMsg");
+
+            errBanner.style.display = "none";
+
+            // If nothing changed, let's inform the user or just allow proceeding
+            let password = "";
+            if (isPasswordEditing) {
+                const newPassword = document.getElementById("accNewPassword").value;
+                const confirmPassword = document.getElementById("accConfirmPassword").value;
+                
+                if (!newPassword) {
+                    errBannerMsg.textContent = "Please enter a new password.";
+                    errBanner.style.display = "flex";
+                    return;
+                }
+                if (newPassword !== confirmPassword) {
+                    errBannerMsg.textContent = "Passwords do not match.";
+                    errBanner.style.display = "flex";
+                    return;
+                }
+                password = newPassword;
+            }
+
+            btnSave.disabled = true;
+            btnSave.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Saving...`;
+
+            try {
+                const response = await fetch("/api/account/send-otp", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ username: username, password: password })
+                });
+
+                const data = await response.json();
+                if (response.ok) {
+                    // Switch to OTP view
+                    showAccountOtpView();
+                    document.getElementById("accOtpCode").value = "";
+                    document.getElementById("accOtpCode").focus();
+                } else {
+                    errBannerMsg.textContent = data.error || "Failed to update profile settings.";
+                    errBanner.style.display = "flex";
+                }
+            } catch (err) {
+                console.error(err);
+                errBannerMsg.textContent = "Network error. Please try again.";
+                errBanner.style.display = "flex";
+            } finally {
+                btnSave.disabled = false;
+                btnSave.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save Changes`;
+            }
+        }
+
+        // Handle OTP Verification Submit
+        async function handleAccountOtpSubmit(e) {
+            e.preventDefault();
+            
+            const otpCode = document.getElementById("accOtpCode").value.trim();
+            const btnVerify = document.getElementById("btnAccountOtpVerify");
+            const errBanner = document.getElementById("accountOtpError");
+            const errBannerMsg = document.getElementById("accountOtpErrorMsg");
+
+            errBanner.style.display = "none";
+            btnVerify.disabled = true;
+            btnVerify.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Verifying...`;
+
+            try {
+                const response = await fetch("/api/account/verify-otp", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ otp: otpCode })
+                });
+
+                const data = await response.json();
+                if (response.ok) {
+                    // Success! Close modal and update header username
+                    closeAccountModal();
+                    document.getElementById("headerUsername").textContent = data.username;
+                    
+                    // Simple toast notification
+                    const successToast = document.createElement("div");
+                    successToast.style.cssText = `
+                        position: fixed;
+                        bottom: 24px;
+                        left: 50%;
+                        transform: translateX(-50%);
+                        background: rgba(52, 211, 153, 0.15);
+                        color: #34d399;
+                        border: 1px solid rgba(52, 211, 153, 0.25);
+                        padding: 8px 16px;
+                        border-radius: 8px;
+                        z-index: 99999;
+                        font-weight: 600;
+                        font-size: 11.5px;
+                        font-family: 'Inter', sans-serif;
+                        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+                        backdrop-filter: blur(8px);
+                    `;
+                    successToast.innerHTML = `<i class="fa-solid fa-circle-check"></i> Account updated successfully!`;
+                    document.body.appendChild(successToast);
+                    setTimeout(() => successToast.remove(), 3000);
+                } else {
+                    errBannerMsg.textContent = data.error || "Invalid or expired OTP.";
+                    errBanner.style.display = "flex";
+                }
+            } catch (err) {
+                console.error(err);
+                errBannerMsg.textContent = "Network error. Please try again.";
+                errBanner.style.display = "flex";
+            } finally {
+                btnVerify.disabled = false;
+                btnVerify.innerHTML = `<i class="fa-solid fa-circle-check"></i> Verify & Save`;
+            }
+        }
+    </script>
+
+    <!-- Main JS Application script -->
+    <script src="/static/js/app.js?v=3"></script>
+</body>
+</html>

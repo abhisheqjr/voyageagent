@@ -1,0 +1,12 @@
+flask
+python-dotenv
+groq
+google-search-results
+reportlab
+requests
+supabase
+langchain-groq
+langchain-core
+langgraph
+pydantic
+gunicorn
