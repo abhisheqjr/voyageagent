@@ -389,9 +389,9 @@ def _fetch_flights_serpapi(dep_code: str, arr_code: str, date: str) -> list:
         "arrival_id":   arr_code,
         "outbound_date": date,
         "type": "2",          # 2 = one-way (fixes the 400 error caused by missing return_date)
-        "currency": "USD",
+        "currency": "INR",
         "hl": "en",
-        "gl": "us",
+        "gl": "in",
     }
 
     try:
@@ -418,7 +418,7 @@ def _fetch_flights_serpapi(dep_code: str, arr_code: str, date: str) -> list:
             results.append({
                 "airline":   f"{airline} ({flight_type})",
                 "duration":  duration,
-                "price":     f"${price}" if isinstance(price, (int, float)) else str(price),
+                "price":     f"₹{price:,}" if isinstance(price, (int, float)) else str(price),
                 "departure": dep_time,
                 "arrival":   arr_time,
                 "link":      f"https://www.google.com/travel/flights?q=Flights+from+{dep_code}+to+{arr_code}+on+{date}",
@@ -664,8 +664,8 @@ def tool_fetch_accommodations(location: str, budget: str, check_in: str = "", ch
         "q": f"hotels in {location}",
         "check_in_date": check_in or default_in,
         "check_out_date": check_out or default_out,
-        "currency": "USD",
-        "gl": "us",
+        "currency": "INR",
+        "gl": "in",
         "hl": "en",
     }
     data = serpapi_search(params)
@@ -1061,10 +1061,10 @@ The current local date is: {today_str}.
 
 ## BUDGET DESIGN RULES:
 - If the user says "low", "medium/mid", "luxury" budget, you must dynamically decide what the budget threshold is for the specific origin to destination combination:
-  - Estimate the flight cost (e.g., Kochi to Paris flight is typically $500-$900 round trip).
-  - Define local daily allowances (Low: $30-50/day, Mid: $100-180/day, Luxury: $300+/day).
-  - Calculate a realistic target limit (e.g., for a 4-day low-budget trip to Paris from Kochi, the budget might be ~$800-$1000 total including flights, whereas a luxury trip would be $3000+).
-- If the user specifies a particular total budget (e.g., "$1000 total"), select hotel, food, and activities such that the total estimated cost fits strictly within that range.
+  - Estimate the flight cost (e.g., Kochi to Paris flight is typically ₹40,000-₹75,000 round trip).
+  - Define local daily allowances (Low: ₹2,500-₹4,000/day, Mid: ₹8,000-₹15,000/day, Luxury: ₹25,000+/day).
+  - Calculate a realistic target limit (e.g., for a 4-day low-budget trip to Paris from Kochi, the budget might be ~₹65,000-₹85,000 total including flights, whereas a luxury trip would be ₹2,50,000+).
+- If the user specifies a particular total budget (e.g., "₹80,000 total"), select hotel, food, and activities such that the total estimated cost fits strictly within that range.
 - Provide a clear cost estimation breakdown in the final JSON.
 
 ## INTERESTS & SUGGESTIONS MATCHING RULES:
@@ -1105,11 +1105,11 @@ Only include the following fields in the final JSON:
   "travel_dates": "Month Year",
   "travelers": 2,
   "cost_estimation": {
-    "flight_cost_est": "$X total",
-    "stay_cost_est": "$Y total ($Z/night)",
-    "food_cost_est": "$W total",
-    "attractions_cost_est": "$V total",
-    "total_estimated_cost": "$Total"
+    "flight_cost_est": "₹X total",
+    "stay_cost_est": "₹Y total (₹Z/night)",
+    "food_cost_est": "₹W total",
+    "attractions_cost_est": "₹V total",
+    "total_estimated_cost": "₹Total"
   },
   "days": [
     // Output the detailed days structure returned by the generate_detailed_plan tool call.
@@ -1302,18 +1302,36 @@ def run_agent(messages: list, summary: str = None) -> tuple[str, list, dict | No
             elif m["role"] == "assistant":
                 lc_messages.append(AIMessage(content=m["content"]))
                 
-        gather_response = llm_with_tools.invoke(lc_messages)
-        gather_text = gather_response.content or ""
-        # Strip Qwen <think> tags if present
         import re as _re_phase1
-        gather_text = _re_phase1.sub(r'<think>.*?</think>', '', gather_text, flags=_re_phase1.DOTALL).strip()
+
+        max_retries = 3
+        gather_response = None
+        gather_text = ""
+        for attempt in range(1, max_retries + 1):
+            try:
+                gather_response = llm_with_tools.invoke(lc_messages)
+                gather_text = gather_response.content or ""
+                gather_text = _re_phase1.sub(r'<think>.*?</think>', '', gather_text, flags=_re_phase1.DOTALL).strip()
+                break
+            except Exception as retry_err:
+                err_str = str(retry_err)
+                if "tool_use_failed" in err_str or "tool call validation" in err_str:
+                    log("WARN", f"Phase 1 tool call malformed (attempt {attempt}/{max_retries}): {err_str[:200]}", C.YELLOW)
+                    if attempt < max_retries:
+                        lc_messages.append(AIMessage(content="I need to submit the trip details now."))
+                        lc_messages.append(HumanMessage(content="Please use the TripDetails tool with all required fields: origin, destination, duration_days, budget, interests, travel_dates, travelers."))
+                        continue
+                raise
+
+        if gather_response is None:
+            raise ValueError("The AI model failed to respond after multiple attempts. Please try again.")
 
         # Check if the model called the submit tool
         if getattr(gather_response, "tool_calls", None):
             for tc in gather_response.tool_calls:
                 if tc["name"] == "TripDetails":
                     gathered_info = tc["args"]
-                    
+
                     # Classify raw budget to a standardized tier (low, medium, luxury)
                     raw_budget = gathered_info.get("budget", "")
                     if raw_budget:
@@ -1330,7 +1348,7 @@ def run_agent(messages: list, summary: str = None) -> tuple[str, list, dict | No
                             log("INFO", f"Phase 1 budget classification: '{raw_budget}' -> '{classified_budget}'", C.GREEN)
                         except Exception as e:
                             log("WARN", f"Phase 1 budget classification failed: {e}", C.YELLOW)
-                    
+
                     # AI interpretation of interests for a more professional, inspiring presentation
                     raw_interests = gathered_info.get("interests", "")
                     if raw_interests:
@@ -1355,9 +1373,14 @@ Do not exceed 25 words."""
                     log("OK", f"All trip details collected via Structured Output: {json.dumps(gathered_info)}", C.GREEN)
                     log("INFO", "Trip details finalized! Halting for user confirmation card.", C.CYAN)
                     return "Please confirm or edit your travel details below.", [], gathered_info, tool_results
-                    
+
     except Exception as e:
         log("WARN", f"Phase 1 LangChain ChatGroq call failed: {e}", C.YELLOW)
+        err_msg = str(e)
+        if "rate_limit" in err_msg.lower() or "429" in err_msg:
+            raise ValueError("Groq rate limit reached. Please wait a moment and try again.")
+        elif "tool_use_failed" in err_msg or "tool call validation" in err_msg:
+            raise ValueError("The AI generated a malformed response. Please try sending your message again.")
         raise ValueError("Groq servers are currently busy or unavailable. Please try again later.")
 
     log("INFO", f"Phase 1 response ({len(gather_text)} chars): {gather_text[:120].strip()}...", C.WHITE)
