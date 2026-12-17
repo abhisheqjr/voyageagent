@@ -176,16 +176,14 @@ Push to GitHub
 
 ---
 
-### 5. Salted Password Hashing
+### 5. Password Hashing (bcrypt)
 
-**Why:** Storing passwords in plaintext is a critical security vulnerability. If the database is breached, every user's password is exposed. Hashing with a unique salt per password prevents rainbow table attacks and ensures identical passwords produce different hashes.
+**Why:** Storing passwords in plaintext is a critical security vulnerability. If the database is breached, every user's password is exposed. bcrypt is an adaptive hashing algorithm designed specifically for passwords — it is intentionally slow and resistant to brute-force and rainbow table attacks.
 
 **Implementation:**
-- Each password is hashed with **SHA-256** using a cryptographically random 16-byte salt
-- Stored format: `{salt}${hash}` — the salt is stored alongside the hash
-- `hash_password(plain)` — generates a random salt and returns `salt$hash`
-- `verify_password(plain, stored)` — extracts the salt, re-hashes, and compares
-- Backward-compatible: if old plaintext passwords exist (no `$` separator), falls back to direct comparison
+- Each password is hashed with **bcrypt** using an automatically generated salt and configurable work factor
+- `hash_password(plain)` — generates a bcrypt hash with a random salt
+- `verify_password(plain, stored)` — securely compares the plaintext against the stored bcrypt hash
 
 **Where it's used:** Registration, login, password reset, account settings update — every path that touches passwords.
 
@@ -217,7 +215,7 @@ Push to GitHub
 | **Image Scanning**         | Trivy — scans Docker image for OS/library vulnerabilities |
 | **Health Monitoring**      | `/health` endpoint with dependency checks             |
 | **Secrets Management**     | .env files, .gitignore, GitHub Secrets                |
-| **Password Security**      | SHA-256 salted hashing for all stored passwords       |
+| **Password Security**      | bcrypt adaptive hashing for all stored passwords      |
 | **12-Factor App**          | Config from environment, stateless processes          |
 | **Infrastructure as Code** | docker-compose.yml, nginx config, CI YAML             |
 
