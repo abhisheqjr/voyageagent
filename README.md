@@ -46,6 +46,335 @@ User (Browser)
 
 ---
 
+## AI Agent Architecture (Deep Dive)
+
+The agent uses a **two-phase agentic design** — Phase 1 gathers information conversationally, Phase 2 executes a deterministic tool pipeline.
+
+### Phase 1: Conversational Info-Gathering
+
+```
+User Message
+     |
+     v
++----------------------------+
+|  LangChain ChatGroq        |
+|  (with TripDetails tool)   |
+|  System prompt: gather 7   |
+|  fields via conversation   |
++-------------+--------------+
+              |
+         +----+----+
+         |         |
+   Still missing   All 7 fields
+   fields? Ask     collected?
+   follow-up       Call TripDetails
+         |         structured output
+         v              |
+   Return text          v
+   to user        Return gathered_info
+                  → show Confirmation Card
+```
+
+**How it works (`run_agent` in `app.py`):**
+1. The system prompt instructs the LLM to gather 7 required fields: origin, destination, duration_days, budget, interests, travel_dates, travelers
+2. `ChatGroq` is bound with a `TripDetails` Pydantic tool — when the LLM has all 7 fields, it calls this tool via LangChain's structured output
+3. The LLM never sees any SerpAPI tools in Phase 1 — it cannot hallucinate flight data or hotel prices
+4. Budget is classified into tiers (low/mid/luxury) using a secondary LLM call (`_classify_budget_tier`)
+5. Interests are enhanced with a brief AI interpretation for the planning phase
+6. Date validation rejects past dates and catches duration/date mismatches
+
+**Key design decision:** Separating gathering from planning prevents the LLM from skipping ahead and fabricating data before tools are called.
+
+### Phase 2: Deterministic Tool Pipeline (LangGraph StateGraph)
+
+```
+START
+  |
+  v
++-------------------+
+| 1. Feasibility    |  ← Can you fly/train/bus between these cities?
++-------------------+
+  |
+  v
++-------------------+
+| 2. Transport      |  ← Fetch real flights (Google Flights API)
++-------------------+     + trains/buses based on feasibility
+  |
+  v
++-------------------+
+| 3. Accommodations |  ← Google Hotels: 6 real hotels with prices
++-------------------+
+  |
+  v
++-------------------+
+| 4. Restaurants    |  ← Google Maps: 6 restaurants with ratings
++-------------------+
+  |
+  v
++-------------------+
+| 5. Attractions    |  ← Google Maps: 8 attractions with details
++-------------------+
+  |
+  v
++-------------------+
+| 6. Itinerary      |  ← Groq LLM synthesizes all tool data into
+|    Generation     |     a day-by-day JSON plan
++-------------------+
+  |
+  v
+ END → Return to frontend
+```
+
+**How it works (`run_phase_2` in `app.py`):**
+1. `StateGraph` from LangGraph defines 6 nodes connected in a fixed sequence (no branching, no LLM routing)
+2. Each node calls one SerpAPI tool and stores results in shared `AgentState`
+3. The final `node_itinerary` sends compressed summaries of all tool results to Groq, which generates a structured JSON itinerary
+4. The pipeline is **deterministic** — the same inputs always trigger the same tool sequence, unlike a ReAct agent that decides which tool to call next
+
+**Why StateGraph instead of ReAct:**
+- ReAct agents can skip tools, call them in wrong order, or loop endlessly
+- StateGraph guarantees all 6 data sources are queried every time
+- More predictable, debuggable, and cost-efficient (fewer LLM reasoning tokens)
+
+### SerpAPI Tool Implementations
+
+| Tool | SerpAPI Engine | What it fetches |
+|------|---------------|-----------------|
+| `tool_check_route_feasibility` | `google_maps_directions` | Whether flights/trains/buses/ferries exist between two cities |
+| `tool_fetch_transport_options` | `google_flights` | Real flight prices, airlines, durations, connections |
+| `tool_fetch_accommodations` | `google_hotels` | Hotel names, prices per night, ratings, amenities |
+| `tool_fetch_restaurants` | `google_maps` | Restaurant names, ratings, cuisine types, addresses |
+| `tool_fetch_attractions` | `google_maps` | Tourist spots, ratings, entry fees, descriptions |
+| `tool_search_travel_info` | `google` | Visa info, weather, local customs, currency |
+| `tool_generate_detailed_plan` | Groq LLM (not SerpAPI) | Day-by-day itinerary synthesized from all tool data |
+
+**IATA Resolver (`_resolve_iata`):** Converts city names to airport codes. Uses a 50+ city lookup table first, then falls back to a SerpAPI Google search with regex extraction from snippets. Handles metropolitan codes (NYC→JFK, LON→LHR) via `METRO_TO_AIRPORT` mapping.
+
+### Agent Memory & Context Management
+
+```
+User sends message
+     |
+     v
++---------------------------+
+| Sliding Window Buffer     |  ← Last 20 messages from chat history
+| (k=10 turns = 20 msgs)   |
++---------------------------+
+     +
++---------------------------+
+| Background LLM Summary    |  ← Groq generates 50-word summary
+| (stored in Supabase)      |     of full conversation history
++---------------------------+
+     |
+     v
+Combined context sent to LLM
+```
+
+- **Sliding window:** Only the last 20 messages are sent to Groq, keeping the prompt within token limits
+- **Background summarization:** A separate thread (`update_chat_metadata`) runs after each response — queries the last 10 messages from Supabase, asks Groq to generate a title + summary, and saves it back
+- **Summary injection:** On the next user message, the saved summary is injected into the system prompt so the LLM remembers context beyond the 20-message window
+
+---
+
+## Backend Architecture (Deep Dive)
+
+### NDJSON Streaming Response
+
+The `/chat` endpoint uses **Newline-Delimited JSON (NDJSON)** streaming instead of a single JSON response:
+
+```python
+def generate():
+    yield json.dumps({"type": "text", "content": "Planning your trip..."}) + "\n"
+    yield json.dumps({"type": "gathered_info", "content": {...}}) + "\n"
+    yield json.dumps({"type": "itinerary", "content": {...}}) + "\n"
+
+return Response(generate(), mimetype='application/x-ndjson')
+```
+
+**Why NDJSON:**
+- Phase 2 tool calls take 30-60 seconds total — NDJSON lets the frontend show progress updates as each tool completes
+- The browser reads the stream with `response.body.getReader()` and processes each JSON line as it arrives
+- If the connection drops mid-stream, the frontend has whatever data was already received
+
+**Message types streamed:**
+| Type | Content | When |
+|------|---------|------|
+| `text` | Display message | Every response |
+| `gathered_info` | Trip details object | Phase 1 completion |
+| `itinerary` | Full travel plan JSON | Phase 2 completion |
+| `tool_call` | Tool name + args | During Phase 2 |
+| `assistant_message` | Message to save to history | Every response |
+
+### Session & Chat Persistence
+
+```
+Supabase Tables:
++------------------+     +------------------+
+| users            |     | chat_sessions    |
+|------------------|     |------------------|
+| id (UUID, PK)    |<----| user_id (FK)     |
+| username         |     | id (UUID, PK)    |
+| email (unique)   |     | title            |
+| password_hash    |     | summary          |
+| created_at       |     | travel_plan      |
++------------------+     | gathered_info    |
+                         | created_at       |
+                         +--------+---------+
+                                  |
+                         +--------+---------+
+                         | messages         |
+                         |------------------|
+                         | id (UUID, PK)    |
+                         | session_id (FK)  |
+                         | role (user/bot)  |
+                         | content          |
+                         | created_at       |
+                         +------------------+
+```
+
+- Each user can have multiple chat sessions (trip plans)
+- Messages are stored per session with role and timestamp
+- `travel_plan` stores the full itinerary JSON for reload
+- `gathered_info` stores confirmed trip parameters
+
+### Graceful Degradation (Offline Fallback)
+
+```python
+if SUPABASE_URL and SUPABASE_KEY:
+    try:
+        _sb = create_client(SUPABASE_URL, SUPABASE_KEY)
+        _sb.table("users").select("id").limit(1).execute()  # Probe connection
+        supabase = _sb
+    except Exception:
+        supabase = None  # Fall back to in-memory storage
+```
+
+When Supabase is unavailable:
+- `_local_users` dict stores user accounts in memory
+- `_local_sessions` dict stores chat sessions in memory
+- All routes check `if supabase:` before every database call and fall back to the local dict
+- The app remains fully functional — data is just not persisted across restarts
+
+### LLM Result Compression
+
+Groq has strict Tokens-Per-Minute (TPM) limits. The `compress_tool_result_for_llm` function reduces SerpAPI responses before sending them to the LLM:
+
+- Flights: Keep only top 2, strip to name/price/duration
+- Hotels: Keep name/price/rating/stars only
+- Restaurants: Keep name/dish/rating only
+- Attractions: Keep name/rating/highlights only
+- General: Truncate any result over 600 characters
+
+This prevents TPM 429 errors when the final itinerary generation prompt includes all tool results.
+
+---
+
+## Authentication Flow (Deep Dive)
+
+### Registration with Email OTP
+
+```
+1. User enters email + username + password
+2. POST /register/send-otp
+   → Check email not already registered
+   → Generate 6-digit OTP (random.randint)
+   → Send styled HTML email via SMTP (Gmail)
+   → Store OTP + expiry (10 min) in Flask session
+3. User enters OTP from email
+4. POST /register/verify-otp
+   → Validate OTP matches and hasn't expired
+   → Hash password with bcrypt
+   → Insert user into Supabase
+   → Log user in (set session cookie)
+```
+
+### Password Reset Flow
+
+```
+1. POST /forgot-password/send-otp → sends OTP to registered email
+2. POST /forgot-password/verify-otp → validates OTP
+3. POST /forgot-password/reset → hashes new password, updates Supabase
+```
+
+### Account Settings Update
+
+```
+1. POST /api/account/send-otp → sends OTP to verify identity
+2. POST /api/account/verify-otp → validates OTP, applies username/password changes
+```
+
+**Security measures:**
+- OTPs expire after 10 minutes
+- Passwords are never stored in plaintext — always bcrypt-hashed
+- Flask session cookies are signed with `FLASK_SECRET_KEY`
+- Login errors return generic "Invalid email or password" (no user enumeration)
+- Session ownership is verified on every `/chat` request
+
+---
+
+## Frontend Architecture (Deep Dive)
+
+### Chat UI (`app.js`)
+
+The frontend is a single-page application with two panels:
+
+```
++---------------------------+--------------------------------------+
+|  Left Sidebar (27%)       |  Right Panel (73%)                   |
+|---------------------------|--------------------------------------|
+|  VoyageAgent header       |  Empty state: "Your Travel Board"    |
+|  Chat history toggle      |  After plan: Itinerary timeline      |
+|  Bot welcome message      |               Hotel cards            |
+|  User/bot chat bubbles    |               Restaurant cards       |
+|  Confirmation card        |               Attraction cards       |
+|  Chat input + send btn    |               PDF download button    |
++---------------------------+--------------------------------------+
+```
+
+**NDJSON Stream Reader:**
+```javascript
+const reader = response.body.getReader();
+const decoder = new TextDecoder();
+while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    // Parse each newline-delimited JSON chunk
+    const lines = decoder.decode(value).split("\n");
+    for (const line of lines) {
+        const data = JSON.parse(line);
+        if (data.type === "gathered_info") renderConfirmationCard(data.content);
+        if (data.type === "itinerary") renderItinerary(data.content);
+    }
+}
+```
+
+### Confirmation Card
+
+When the agent collects all 7 trip details, a form card renders in the chat:
+- 2-column CSS grid with editable fields (origin, destination, dates, budget, interests, travelers)
+- Duration auto-calculates from start/end dates
+- User can edit any field before confirming
+- "Confirm & Plan" triggers Phase 2; "Reject & Start Fresh" clears the session
+
+### Itinerary Rendering
+
+The right panel renders the Phase 2 results as:
+- **Timeline board:** Day-by-day accordion with morning/lunch/afternoon/dinner/evening slots
+- **Hotel cards:** Image, name, price, rating, stars, amenities, Google Maps link
+- **Restaurant cards:** Image, name, rating, cuisine, famous dish, Maps link
+- **Attraction cards:** Image, name, rating, highlights, entry fee, Maps link
+- **Transport section:** Flight options with airlines, prices, durations, booking links
+
+### PDF Export (`ReportLab`)
+
+The `/download-pdf` endpoint generates a styled PDF brochure:
+- Cover page with trip metadata
+- Day-by-day itinerary with time slots
+- Hotel, restaurant, and attraction summaries
+- Generated server-side with ReportLab's Platypus layout engine
+
+---
+
 ## Tech Stack
 
 | Layer        | Technology                              | Purpose                            |
@@ -296,18 +625,27 @@ docker-compose up --build
 
 ## API Endpoints
 
-| Method | Endpoint                        | Description                    |
-|--------|---------------------------------|--------------------------------|
-| GET    | `/`                             | Main dashboard (requires auth) |
-| GET    | `/login`                        | Login page                     |
-| POST   | `/login`                        | Authenticate user              |
-| POST   | `/chat`                         | Send message to AI agent       |
-| GET    | `/health`                       | Service health check           |
-| GET    | `/api/sessions`                 | List chat sessions             |
-| POST   | `/api/sessions`                 | Create new session             |
-| DELETE | `/api/sessions/<id>`            | Delete a session               |
-| GET    | `/api/sessions/<id>/messages`   | Get session messages           |
-| POST   | `/api/download-brochure`        | Generate PDF itinerary         |
+| Method | Endpoint                        | Description                    | Auth |
+|--------|---------------------------------|--------------------------------|------|
+| GET    | `/`                             | Main dashboard                 | Yes  |
+| GET    | `/login`                        | Login page                     | No   |
+| POST   | `/login`                        | Authenticate user              | No   |
+| POST   | `/register/send-otp`            | Send registration OTP email    | No   |
+| POST   | `/register/verify-otp`          | Verify OTP and create account  | No   |
+| POST   | `/forgot-password/send-otp`     | Send password reset OTP        | No   |
+| POST   | `/forgot-password/verify-otp`   | Verify reset OTP               | No   |
+| POST   | `/forgot-password/reset`        | Set new password               | No   |
+| GET    | `/api/account/details`          | Get current user info          | Yes  |
+| POST   | `/api/account/send-otp`         | Send OTP for account changes   | Yes  |
+| POST   | `/api/account/verify-otp`       | Verify OTP and apply changes   | Yes  |
+| GET    | `/logout`                       | End session                    | Yes  |
+| POST   | `/chat`                         | Send message to AI agent       | Yes  |
+| GET    | `/api/sessions`                 | List user's chat sessions      | Yes  |
+| POST   | `/api/sessions`                 | Create new chat session         | Yes  |
+| DELETE | `/api/sessions/<id>`            | Delete a chat session          | Yes  |
+| GET    | `/api/sessions/<id>/messages`   | Get session message history    | Yes  |
+| POST   | `/download-pdf`                 | Generate PDF itinerary         | Yes  |
+| GET    | `/health`                       | Service health check           | No   |
 
 ---
 
