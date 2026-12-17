@@ -906,45 +906,18 @@ def tool_generate_detailed_plan(destination: str, duration_days: int, budget: st
         if prior_summary:
             context_line = f"\nPrevious days covered: {prior_summary}\nAvoid repeating the same restaurants, attractions, or activities from previous days.\n"
 
-        chunk_prompt = f"""You are an elite travel concierge. Generate days {chunk_start} to {chunk_end} of a {duration_days}-day trip to {destination}.
-Confirmed Details:
-- Budget: {budget}
-- Interests: {interests}
-- Transport context: {transport_summary}
-- Stays available: {stay_summary}
-- Dining available: {food_summary}
-- Attractions available: {attraction_summary}
+        chunk_prompt = f"""Generate days {chunk_start}-{chunk_end} of a {duration_days}-day {budget} trip to {destination}. Interests: {interests}.
 {context_line}
-- CRITICAL: Keep ALL text fields concise (maximum 15-20 words each).
-- Generate EXACTLY {chunk_size} days, numbered {chunk_start} to {chunk_end}.
+Return ONLY a JSON array in ```json``` block. EXACTLY {chunk_size} days numbered {chunk_start}-{chunk_end}. Keep each field under 10 words.
+Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","activity":"...","food":"...","transport":"..."}},"lunch":{{"time":"12:30-14:00","activity":"...","food":"...","transport":"..."}},"afternoon":{{"time":"14:30-17:30","activity":"...","food":"...","transport":"..."}},"dinner":{{"time":"18:00-20:00","activity":"...","food":"...","transport":"..."}},"evening":{{"time":"20:30-22:00","activity":"...","food":"...","transport":"..."}}}}]"""
 
-For each day, define morning, lunch, afternoon, dinner, evening with activity, food, and transport.
-Use this exact JSON schema:
-[
-  {{
-    "day": {chunk_start},
-    "title": "Day Title",
-    "morning": {{"time": "08:00 - 12:00", "activity": "...", "food": "...", "transport": "..."}},
-    "lunch": {{"time": "12:30 - 14:00", "activity": "...", "food": "...", "transport": "..."}},
-    "afternoon": {{"time": "14:30 - 17:30", "activity": "...", "food": "...", "transport": "..."}},
-    "dinner": {{"time": "18:00 - 20:00", "activity": "...", "food": "...", "transport": "..."}},
-    "evening": {{"time": "20:30 - 22:00", "activity": "...", "food": "...", "transport": "..."}}
-  }}
-]
-
-RULES:
-- Return ONLY a valid JSON array inside ```json ``` code block.
-- Do NOT include any text before or after the JSON code block.
-- Use real names of restaurants and attractions from the summaries.
-- Keep each field value under 20 words."""
-
-        for attempt in range(2):
+        for attempt in range(3):
             try:
                 response = client.chat.completions.create(
                     model=GROQ_MODEL,
                     messages=[{"role": "user", "content": chunk_prompt}],
                     temperature=0.2 if attempt == 0 else 0.1,
-                    max_tokens=4096
+                    max_tokens=950
                 )
                 content = response.choices[0].message.content or ""
                 days = _extract_days_json(content)
@@ -956,20 +929,21 @@ RULES:
                 err_str = str(e)
                 log("WARN", f"Chunk days {chunk_start}-{chunk_end} error (attempt {attempt+1}): {err_str[:200]}", C.YELLOW)
                 if "rate_limit" in err_str or "429" in err_str:
-                    log("INFO", f"Rate limited — waiting 65 seconds before retry...", C.CYAN)
-                    time.sleep(65)
+                    wait = 65 * (attempt + 1)
+                    log("INFO", f"Rate limited — waiting {wait}s before retry...", C.CYAN)
+                    time.sleep(wait)
         return []
 
-    CHUNK_SIZE = 5
+    CHUNK_SIZE = 2
     all_days = []
     prior_summary = ""
 
     for chunk_start in range(1, duration_days + 1, CHUNK_SIZE):
         chunk_end = min(chunk_start + CHUNK_SIZE - 1, duration_days)
+        if chunk_start > 1:
+            time.sleep(62)
         log("INFO", f"Generating days {chunk_start}-{chunk_end} of {duration_days}...", C.CYAN)
         chunk_days = _generate_chunk(chunk_start, chunk_end, prior_summary)
-        if chunk_start > 1:
-            time.sleep(5)
         all_days.extend(chunk_days)
         if chunk_days:
             titles = [d.get("title", f"Day {d.get('day', '?')}") for d in chunk_days]
@@ -984,11 +958,16 @@ RULES:
         for retry in range(2):
             if not missing:
                 break
-            chunk_days = _generate_chunk(missing[0], missing[-1], prior_summary)
-            for d in chunk_days:
-                if d.get("day") in missing:
-                    all_days.append(d)
-                    missing.remove(d.get("day"))
+            for ms in range(0, len(missing), CHUNK_SIZE):
+                chunk_missing = missing[ms:ms + CHUNK_SIZE]
+                if not chunk_missing:
+                    break
+                time.sleep(62)
+                chunk_days = _generate_chunk(chunk_missing[0], chunk_missing[-1], prior_summary)
+                for d in chunk_days:
+                    if d.get("day") in missing:
+                        all_days.append(d)
+                        missing.remove(d.get("day"))
 
     all_days.sort(key=lambda d: d.get("day", 0))
 
