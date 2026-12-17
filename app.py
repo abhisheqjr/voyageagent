@@ -222,10 +222,26 @@ METRO_TO_AIRPORT = {
     "MOW": "SVO",  # Moscow -> Sheremetyevo
 }
 
+def _extract_first_city(raw: str) -> str:
+    """Extract the first city from compound destinations like 'USA (New York, Washington D.C., San Francisco)'."""
+    import re
+    paren = re.search(r'\(([^)]+)\)', raw)
+    if paren:
+        first = paren.group(1).split(",")[0].strip()
+        if first:
+            return first
+    parts = re.split(r',\s*', raw)
+    return parts[0].strip()
+
+
 def _resolve_iata(city: str) -> str | None:
     """Agentically resolve a city or country string to an IATA code using SerpAPI."""
     key = city.lower().strip()
-    
+
+    if len(key) > 40 or '(' in key or key.count(',') >= 2:
+        city = _extract_first_city(city)
+        key = city.lower().strip()
+
     # Already a 3-letter IATA code
     if len(key) == 3 and key.isalpha():
         code = key.upper()
@@ -283,6 +299,9 @@ def _resolve_iata(city: str) -> str | None:
 def tool_check_route_feasibility(origin: str, destination: str) -> dict:
     """Checks the overall feasibility and which transport modes are physically available between two locations."""
     log("TOOL", f"check_route_feasibility -> '{origin}' to '{destination}'", C.MAGENTA)
+
+    origin = _extract_first_city(origin) if ('(' in origin or origin.count(',') >= 2) else origin
+    destination = _extract_first_city(destination) if ('(' in destination or destination.count(',') >= 2) else destination
 
     flights_available = False
     trains_available = False
@@ -425,6 +444,9 @@ def tool_fetch_transport_options(
     - return_date : return date   (YYYY-MM-DD)  — if provided, also fetches return journey
     - trains_available / buses_available : pass from check_route_feasibility
     """
+    origin = _extract_first_city(origin) if ('(' in origin or origin.count(',') >= 2) else origin
+    destination = _extract_first_city(destination) if ('(' in destination or destination.count(',') >= 2) else destination
+
     log("TOOL", f"fetch_transport_options -> '{origin}' to '{destination}' "
                f"out='{travel_date}' ret='{return_date}' "
                f"trains={trains_available} buses={buses_available}", C.MAGENTA)
