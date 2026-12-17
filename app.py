@@ -840,92 +840,15 @@ def tool_search_travel_info(query: str) -> dict:
 @tool
 def tool_generate_detailed_plan(destination: str, duration_days: int, budget: str, interests: str, transport_summary: str, stay_summary: str, food_summary: str, attraction_summary: str) -> dict:
     """Generates the final comprehensive day-by-day travel itinerary JSON using the gathered tool data."""
-    """Use Groq to synthesize an extremely elaborate, day-by-day itinerary incorporating morning food, where to go, how to go, what to see, lunch, dinner, etc."""
     log("TOOL", f"generate_detailed_plan -> destination='{destination}' days={duration_days}", C.MAGENTA)
     client = Groq(api_key=GROQ_API_KEY)
-    
-    length_constraint = f"\n- CRITICAL: Keep ALL text fields concise (maximum 15-20 words each) to avoid output token limit truncation."
-    if duration_days > 3:
-        length_constraint += f"\n- This is a {duration_days}-day trip. Be extra brief in each field — no flowery language, just actionable details."
-
-    prompt = f"""You are an elite travel concierge. Your task is to generate a highly detailed, elaborate day-by-day plan for a {duration_days}-day trip to {destination}.
-Confirmed Details:
-- Budget: {budget}
-- Interests: {interests}
-- Transport context: {transport_summary}
-- Stays available: {stay_summary}
-- Dining available: {food_summary}
-- Attractions available: {attraction_summary}
-{length_constraint}
-
-For EACH day (from day 1 to day {duration_days}), you must generate an extremely detailed hour-by-hour schedule.
-Specifically, you must make a strong effort to incorporate ALL of the user's interests ({interests}) across the daily plans. Additionally, you should enrich the plan by mixing in a few of your own professional local recommendations (agent suggestions) that complement their trip style.
-
-For each day, define:
-1. Morning (what to do, morning breakfast spot/food, how to get there)
-2. Lunch (where to eat lunch from the dining options, what signature dish to try, travel details)
-3. Afternoon (attractions to visit, what to see, how to travel)
-4. Dinner (where to eat dinner, local delicacies, how to travel)
-5. Evening (relaxed walk, night views, or cultural show)
-
-You must output a JSON list of days. Use this exact schema for the returned days array:
-[
-  {{
-    "day": 1,
-    "title": "Day Title",
-    "morning": {{
-      "time": "08:00 - 12:00",
-      "activity": "Detailed activity description of what to see and do",
-      "food": "Breakfast options or local cafe with specific recommendations",
-      "transport": "Travel mode (e.g. Tuk-tuk, walking, taxi) and route/distance details"
-    }},
-    "lunch": {{
-      "time": "12:30 - 14:00",
-      "activity": "Lunch break description",
-      "food": "Name of restaurant from food options, recommended dishes, rating",
-      "transport": "Travel mode/route from morning spot to lunch location"
-    }},
-    "afternoon": {{
-      "time": "14:30 - 17:30",
-      "activity": "Detailed sightseeing or activity description",
-      "food": "Afternoon snack, tea, or local street food options",
-      "transport": "Travel mode/route from lunch spot to afternoon location"
-    }},
-    "dinner": {{
-      "time": "18:00 - 20:00",
-      "activity": "Dinner experience details",
-      "food": "Name of dinner restaurant, must-try specialties",
-      "transport": "Travel mode/route to dinner location"
-    }},
-    "evening": {{
-      "time": "20:30 - 22:00",
-      "activity": "Evening walks, views, night market, or relaxing events",
-      "food": "Dessert, local drinks, or mocktails details",
-      "transport": "Travel mode back to stay option"
-    }}
-  }}
-]
-
-IMPORTANT OUTPUT RULES:
-- Return ONLY a valid JSON array inside ```json ``` code block.
-- Do NOT include any text before or after the JSON code block.
-- Ensure every string value uses double quotes and special characters are escaped.
-- Do NOT use trailing commas. The JSON must be strictly valid.
-- Use real names of restaurants and attractions from the summaries.
-- Keep each field value under 20 words to prevent truncation.
-"""
-    
     import re as _re
 
     def _strip_think_tags(text: str) -> str:
-        """Qwen models sometimes wrap output in <think>...</think> tags."""
-        import re as _r
-        return _r.sub(r'<think>.*?</think>', '', text, flags=_r.DOTALL).strip()
+        return _re.sub(r'<think>.*?</think>', '', text, flags=_re.DOTALL).strip()
 
     def _extract_days_json(raw: str) -> list:
         raw = _strip_think_tags(raw)
-        """Try multiple strategies to extract a valid days list from LLM output."""
-        # 1. Extract from code fences
         json_str = ""
         if "```json" in raw:
             s = raw.find("```json") + 7
@@ -940,24 +863,18 @@ IMPORTANT OUTPUT RULES:
             e = raw.rfind("]") + 1
             if s != -1 and e > 0:
                 json_str = raw[s:e].strip()
-
-        # 2. Try direct parse
         if json_str:
             try:
                 return json.loads(json_str)
             except Exception:
                 pass
-
-        # 3. Try fixing common issues: trailing commas, unescaped quotes
         if json_str:
-            fixed = _re.sub(r',\s*([}\]])', r'\1', json_str)  # trailing commas
-            fixed = _re.sub(r'}\s*{', '},{', fixed)  # missing commas between objects
+            fixed = _re.sub(r',\s*([}\]])', r'\1', json_str)
+            fixed = _re.sub(r'}\s*{', '},{', fixed)
             try:
                 return json.loads(fixed)
             except Exception:
                 pass
-
-        # 4. Extract individual day objects by brace-balancing
         day_objects = []
         brace_count = 0
         start_pos = -1
@@ -982,26 +899,99 @@ IMPORTANT OUTPUT RULES:
                                     pass
         return day_objects
 
-    max_attempts = 2
-    for attempt in range(max_attempts):
-        try:
-            response = client.chat.completions.create(
-                model=GROQ_MODEL,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.2 if attempt == 0 else 0.1,
-                max_tokens=8192
-            )
-            content = response.choices[0].message.content or ""
-            days = _extract_days_json(content)
-            if days:
-                log("OK", f"Detailed plan parsed: {len(days)} days (attempt {attempt+1})", C.GREEN)
-                return {"days": days}
-            log("WARN", f"No valid days extracted (attempt {attempt+1}), retrying...", C.YELLOW)
-        except Exception as e:
-            log("WARN", f"Detailed plan generation error (attempt {attempt+1}): {e}", C.YELLOW)
+    def _generate_chunk(chunk_start: int, chunk_end: int, prior_summary: str) -> list:
+        """Generate a chunk of days (e.g. days 6-10 of 20)."""
+        chunk_size = chunk_end - chunk_start + 1
+        context_line = ""
+        if prior_summary:
+            context_line = f"\nPrevious days covered: {prior_summary}\nAvoid repeating the same restaurants, attractions, or activities from previous days.\n"
 
-    log("ERROR", "Failed to generate detailed plan after retries", C.RED)
-    return {"days": [], "raw_text": content if 'content' in dir() else ""}
+        chunk_prompt = f"""You are an elite travel concierge. Generate days {chunk_start} to {chunk_end} of a {duration_days}-day trip to {destination}.
+Confirmed Details:
+- Budget: {budget}
+- Interests: {interests}
+- Transport context: {transport_summary}
+- Stays available: {stay_summary}
+- Dining available: {food_summary}
+- Attractions available: {attraction_summary}
+{context_line}
+- CRITICAL: Keep ALL text fields concise (maximum 15-20 words each).
+- Generate EXACTLY {chunk_size} days, numbered {chunk_start} to {chunk_end}.
+
+For each day, define morning, lunch, afternoon, dinner, evening with activity, food, and transport.
+Use this exact JSON schema:
+[
+  {{
+    "day": {chunk_start},
+    "title": "Day Title",
+    "morning": {{"time": "08:00 - 12:00", "activity": "...", "food": "...", "transport": "..."}},
+    "lunch": {{"time": "12:30 - 14:00", "activity": "...", "food": "...", "transport": "..."}},
+    "afternoon": {{"time": "14:30 - 17:30", "activity": "...", "food": "...", "transport": "..."}},
+    "dinner": {{"time": "18:00 - 20:00", "activity": "...", "food": "...", "transport": "..."}},
+    "evening": {{"time": "20:30 - 22:00", "activity": "...", "food": "...", "transport": "..."}}
+  }}
+]
+
+RULES:
+- Return ONLY a valid JSON array inside ```json ``` code block.
+- Do NOT include any text before or after the JSON code block.
+- Use real names of restaurants and attractions from the summaries.
+- Keep each field value under 20 words."""
+
+        for attempt in range(2):
+            try:
+                response = client.chat.completions.create(
+                    model=GROQ_MODEL,
+                    messages=[{"role": "user", "content": chunk_prompt}],
+                    temperature=0.2 if attempt == 0 else 0.1,
+                    max_tokens=8192
+                )
+                content = response.choices[0].message.content or ""
+                days = _extract_days_json(content)
+                if days:
+                    log("OK", f"Chunk days {chunk_start}-{chunk_end}: parsed {len(days)} days (attempt {attempt+1})", C.GREEN)
+                    return days
+                log("WARN", f"Chunk days {chunk_start}-{chunk_end}: no valid days (attempt {attempt+1})", C.YELLOW)
+            except Exception as e:
+                log("WARN", f"Chunk days {chunk_start}-{chunk_end} error (attempt {attempt+1}): {e}", C.YELLOW)
+        return []
+
+    CHUNK_SIZE = 5
+    all_days = []
+    prior_summary = ""
+
+    for chunk_start in range(1, duration_days + 1, CHUNK_SIZE):
+        chunk_end = min(chunk_start + CHUNK_SIZE - 1, duration_days)
+        log("INFO", f"Generating days {chunk_start}-{chunk_end} of {duration_days}...", C.CYAN)
+        chunk_days = _generate_chunk(chunk_start, chunk_end, prior_summary)
+        all_days.extend(chunk_days)
+        if chunk_days:
+            titles = [d.get("title", f"Day {d.get('day', '?')}") for d in chunk_days]
+            prior_summary += f" Days {chunk_start}-{chunk_end}: {', '.join(titles)}."
+
+    # Validation: check for missing days and fill gaps
+    existing_day_nums = {d.get("day") for d in all_days}
+    missing = [d for d in range(1, duration_days + 1) if d not in existing_day_nums]
+
+    if missing:
+        log("WARN", f"Missing days after chunked generation: {missing}. Retrying missing days.", C.YELLOW)
+        for retry in range(2):
+            if not missing:
+                break
+            chunk_days = _generate_chunk(missing[0], missing[-1], prior_summary)
+            for d in chunk_days:
+                if d.get("day") in missing:
+                    all_days.append(d)
+                    missing.remove(d.get("day"))
+
+    all_days.sort(key=lambda d: d.get("day", 0))
+
+    if len(all_days) < duration_days:
+        log("WARN", f"Generated {len(all_days)}/{duration_days} days. Some days could not be generated.", C.YELLOW)
+    else:
+        log("OK", f"Complete itinerary: {len(all_days)}/{duration_days} days generated.", C.GREEN)
+
+    return {"days": all_days}
 
 
 def get_system_prompt_gather() -> str:
@@ -2336,6 +2326,24 @@ def chat():
                     pass
 
             if confirmed_params:
+                # Backend recalculation of duration from dates (don't trust frontend blindly)
+                try:
+                    cp_start = confirmed_params.get("travel_dates", "").split(" to ")[0] if " to " in confirmed_params.get("travel_dates", "") else ""
+                    cp_end = confirmed_params.get("travel_dates", "").split(" to ")[1] if " to " in confirmed_params.get("travel_dates", "") else ""
+                    if not cp_start:
+                        cp_start = confirmed_params.get("start_date", "")
+                    if not cp_end:
+                        cp_end = confirmed_params.get("end_date", "")
+                    if cp_start and cp_end:
+                        from datetime import datetime as _dt
+                        sd = _dt.strptime(cp_start, "%Y-%m-%d")
+                        ed = _dt.strptime(cp_end, "%Y-%m-%d")
+                        recalc_days = (ed - sd).days + 1
+                        if recalc_days > 0:
+                            confirmed_params["duration_days"] = recalc_days
+                            log("INFO", f"Backend recalculated duration: {recalc_days} days", C.GREEN)
+                except Exception:
+                    pass
                 response_text, tools_called, gathered_info, tool_results = run_phase_2(confirmed_params)
             else:
                 messages = [{"role": "system", "content": "(phase managed internally)"}]

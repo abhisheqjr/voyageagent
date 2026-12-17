@@ -588,7 +588,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 </div>
                 <div class="param-field">
                     <label>Duration (Calculated Days)</label>
-                    <input type="number" id="param-duration" value="${initialDuration}" readonly style="background-color: #e2e8f0; cursor: not-allowed;">
+                    <input type="number" id="param-duration" value="${initialDuration}" readonly>
                 </div>
                 <div class="param-field">
                     <label>Budget Level</label>
@@ -600,7 +600,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 </div>
                 <div class="param-field" style="grid-column: 1 / -1;">
                     <label>Interests</label>
-                    <input type="text" id="param-interests" value="${info.interests || ''}">
+                    <textarea id="param-interests" rows="2">${info.interests || ''}</textarea>
                 </div>
                 <div class="param-field">
                     <label>Travelers</label>
@@ -621,15 +621,28 @@ document.addEventListener("DOMContentLoaded", () => {
         const durationInput = card.querySelector("#param-duration");
 
         // Calculate and update duration days automatically when dates are changed
+        let dateErrorEl = null;
         function updateDuration() {
             const sDate = new Date(startDateInput.value);
             const eDate = new Date(endDateInput.value);
             const today = new Date();
             today.setHours(0, 0, 0, 0);
 
+            if (dateErrorEl) { dateErrorEl.remove(); dateErrorEl = null; }
+
             if (!isNaN(sDate) && !isNaN(eDate)) {
-                if (sDate < today || eDate < today || sDate > eDate) {
+                if (eDate < sDate) {
                     durationInput.value = "";
+                    dateErrorEl = document.createElement("div");
+                    dateErrorEl.style.cssText = "color:#ef4444;font-size:11px;margin-top:4px;grid-column:1/-1;";
+                    dateErrorEl.textContent = "End date cannot be before start date.";
+                    card.querySelector(".param-form-grid").appendChild(dateErrorEl);
+                } else if (sDate < today) {
+                    durationInput.value = "";
+                    dateErrorEl = document.createElement("div");
+                    dateErrorEl.style.cssText = "color:#ef4444;font-size:11px;margin-top:4px;grid-column:1/-1;";
+                    dateErrorEl.textContent = "Start date cannot be in the past.";
+                    card.querySelector(".param-form-grid").appendChild(dateErrorEl);
                 } else {
                     const diffTime = eDate - sDate;
                     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
@@ -642,6 +655,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         startDateInput.addEventListener("change", updateDuration);
         endDateInput.addEventListener("change", updateDuration);
+        updateDuration();
 
         // Disable user input to enforce interaction with confirmation card
         userInput.disabled = true;
