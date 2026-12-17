@@ -17,7 +17,8 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
 from datetime import datetime, timedelta
-import hashlib, secrets
+import secrets
+import bcrypt
 
 load_dotenv()
 
@@ -50,28 +51,23 @@ if SUPABASE_URL and SUPABASE_KEY:
         supabase = None
 
 # ─────────────────────────────────────────────
-# SALTED PASSWORD HASHING (SHA-256)
+# PASSWORD HASHING (bcrypt)
 # ─────────────────────────────────────────────
-def hash_password(plain: str, salt: str = None) -> str:
-    if salt is None:
-        salt = secrets.token_hex(16)
-    hashed = hashlib.sha256((salt + plain).encode()).hexdigest()
-    return f"{salt}${hashed}"
+def hash_password(plain: str, **_kwargs) -> str:
+    return bcrypt.hashpw(plain.encode(), bcrypt.gensalt()).decode()
 
 def verify_password(plain: str, stored: str) -> bool:
-    if "$" not in stored:
-        return plain == stored
-    salt, hashed = stored.split("$", 1)
-    return hashlib.sha256((salt + plain).encode()).hexdigest() == hashed
+    try:
+        return bcrypt.checkpw(plain.encode(), stored.encode())
+    except Exception:
+        return False
 
 # ─────────────────────────────────────────────
 # IN-MEMORY LOCAL STORAGE (used when Supabase is offline)
 # ─────────────────────────────────────────────
 import uuid as _uuid
 
-_local_users = {
-    "siva@gmail.com": {"id": "local-siva-uuid", "username": "Siva", "email": "siva@gmail.com", "password_hash": hash_password("123456")},
-}
+_local_users = {}
 _local_sessions = {}   # session_id -> {id, title, user_id, summary, travel_plan, gathered_info, created_at, messages: []}
 # ─────────────────────────────────────────────
 # TERMINAL LOGGER (coloured, timestamped, ASCII-safe for Windows)
