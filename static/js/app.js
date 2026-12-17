@@ -587,7 +587,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     <input type="date" id="param-end-date" value="${defaultEnd}">
                 </div>
                 <div class="param-field">
-                    <label>Duration (Calculated Days)</label>
+                    <label>Duration (Days)</label>
                     <input type="number" id="param-duration" value="${initialDuration}" readonly>
                 </div>
                 <div class="param-field">

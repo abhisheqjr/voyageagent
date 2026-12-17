@@ -944,7 +944,7 @@ RULES:
                     model=GROQ_MODEL,
                     messages=[{"role": "user", "content": chunk_prompt}],
                     temperature=0.2 if attempt == 0 else 0.1,
-                    max_tokens=8192
+                    max_tokens=4096
                 )
                 content = response.choices[0].message.content or ""
                 days = _extract_days_json(content)
@@ -953,7 +953,11 @@ RULES:
                     return days
                 log("WARN", f"Chunk days {chunk_start}-{chunk_end}: no valid days (attempt {attempt+1})", C.YELLOW)
             except Exception as e:
-                log("WARN", f"Chunk days {chunk_start}-{chunk_end} error (attempt {attempt+1}): {e}", C.YELLOW)
+                err_str = str(e)
+                log("WARN", f"Chunk days {chunk_start}-{chunk_end} error (attempt {attempt+1}): {err_str[:200]}", C.YELLOW)
+                if "rate_limit" in err_str or "429" in err_str:
+                    log("INFO", f"Rate limited — waiting 65 seconds before retry...", C.CYAN)
+                    time.sleep(65)
         return []
 
     CHUNK_SIZE = 5
@@ -964,6 +968,8 @@ RULES:
         chunk_end = min(chunk_start + CHUNK_SIZE - 1, duration_days)
         log("INFO", f"Generating days {chunk_start}-{chunk_end} of {duration_days}...", C.CYAN)
         chunk_days = _generate_chunk(chunk_start, chunk_end, prior_summary)
+        if chunk_start > 1:
+            time.sleep(5)
         all_days.extend(chunk_days)
         if chunk_days:
             titles = [d.get("title", f"Day {d.get('day', '?')}") for d in chunk_days]
@@ -1239,7 +1245,7 @@ class TripDetails(BaseModel):
     budget: str = Field(description="Budget level: low, mid-range, or luxury.")
     interests: str = Field(description="Detailed comma-separated interests and activities.")
     travel_dates: str = Field(description="The exact or approximate dates of travel.")
-    travelers: int = Field(description="Number of people traveling.")
+    travelers: int = Field(description="Number of people traveling. Extract from phrases like '3 travelers', '3 people', 'family of 3', 'for 3', 'three people'. Default to 1 only if the user never mentioned the count.")
 
 def run_agent(messages: list, summary: str = None) -> tuple[str, list, dict | None, dict]:
     """
