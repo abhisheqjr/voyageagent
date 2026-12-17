@@ -85,6 +85,14 @@ User Message
 
 **Key design decision:** Separating gathering from planning prevents the LLM from skipping ahead and fabricating data before tools are called.
 
+**Retry Logic for Malformed Tool Calls:**
+The Qwen model occasionally generates malformed tool calls (e.g., calling `Trip trends` instead of `TripDetails`, or using wrong XML parameter format). The system handles this with:
+1. **Up to 3 automatic retries** — when a `tool_use_failed` error is caught, corrective messages are injected into the conversation asking the LLM to use the correct `TripDetails` tool with all required fields
+2. **Specific error messages** — instead of a generic "server busy" message, users see:
+   - "Groq rate limit reached" for 429 errors (with wait suggestion)
+   - "AI generated a malformed response" for tool validation failures (with retry suggestion)
+   - "Groq servers busy" only for actual server-side errors
+
 ### Phase 2: Deterministic Tool Pipeline (LangGraph StateGraph)
 
 ```
@@ -149,6 +157,10 @@ START
 | `tool_generate_detailed_plan` | Groq LLM (not SerpAPI) | Day-by-day itinerary synthesized from all tool data |
 
 **IATA Resolver (`_resolve_iata`):** Converts city names to airport codes. Uses a 50+ city lookup table first, then falls back to a SerpAPI Google search with regex extraction from snippets. Handles metropolitan codes (NYC→JFK, LON→LHR) via `METRO_TO_AIRPORT` mapping.
+
+**Multi-City Destination Parsing (`_extract_first_city`):** When the LLM sends compound destinations like `"USA (New York, Washington D.C., San Francisco)"`, the resolver extracts the first city (`"New York"`) using regex before IATA lookup. This runs in `_resolve_iata`, `tool_check_route_feasibility`, and `tool_fetch_transport_options` — without it, all transport searches would fail for multi-city trips.
+
+**Currency:** All SerpAPI queries (Google Flights, Google Hotels) use `currency: INR` and `gl: in`, so prices are returned in Indian Rupees (₹). Flight prices are formatted with the ₹ symbol and comma separators (e.g., `₹14,500`). Budget estimation prompts also use INR amounts.
 
 ### Agent Memory & Context Management
 
@@ -545,6 +557,9 @@ Push to GitHub
 | **Health Monitoring**      | `/health` endpoint with dependency checks             |
 | **Secrets Management**     | .env files, .gitignore, GitHub Secrets                |
 | **Password Security**      | bcrypt adaptive hashing for all stored passwords      |
+| **Error Resilience**       | LLM retry logic (3 attempts) for malformed tool calls |
+| **Input Parsing**          | Multi-city destination extraction for IATA resolution |
+| **Localization**           | INR currency for flights, hotels, and budget prompts  |
 | **12-Factor App**          | Config from environment, stateless processes          |
 | **Infrastructure as Code** | docker-compose.yml, nginx config, CI YAML             |
 
