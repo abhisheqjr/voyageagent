@@ -917,7 +917,7 @@ Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","a
                     model=GROQ_MODEL,
                     messages=[{"role": "user", "content": chunk_prompt}],
                     temperature=0.2 if attempt == 0 else 0.1,
-                    max_tokens=4096
+                    max_tokens=950
                 )
                 content = response.choices[0].message.content or ""
                 days = _extract_days_json(content)
@@ -929,19 +929,19 @@ Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","a
                 err_str = str(e)
                 log("WARN", f"Chunk days {chunk_start}-{chunk_end} error (attempt {attempt+1}): {err_str[:200]}", C.YELLOW)
                 if "rate_limit" in err_str or "429" in err_str:
-                    wait = 5 * (attempt + 1)
+                    wait = 65 * (attempt + 1)
                     log("INFO", f"Rate limited — waiting {wait}s before retry...", C.CYAN)
                     time.sleep(wait)
         return []
 
-    CHUNK_SIZE = 5
+    CHUNK_SIZE = 2
     all_days = []
     prior_summary = ""
 
     for chunk_start in range(1, duration_days + 1, CHUNK_SIZE):
         chunk_end = min(chunk_start + CHUNK_SIZE - 1, duration_days)
         if chunk_start > 1:
-            time.sleep(2)
+            time.sleep(62)
         log("INFO", f"Generating days {chunk_start}-{chunk_end} of {duration_days}...", C.CYAN)
         chunk_days = _generate_chunk(chunk_start, chunk_end, prior_summary)
         all_days.extend(chunk_days)
@@ -962,7 +962,7 @@ Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","a
                 chunk_missing = missing[ms:ms + CHUNK_SIZE]
                 if not chunk_missing:
                     break
-                time.sleep(2)
+                time.sleep(62)
                 chunk_days = _generate_chunk(chunk_missing[0], chunk_missing[-1], prior_summary)
                 for d in chunk_days:
                     if d.get("day") in missing:
