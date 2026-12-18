@@ -471,135 +471,121 @@ def tool_fetch_transport_options(
     default_out  = (today + timedelta(days=30)).strftime("%Y-%m-%d")
     outbound_date = travel_date or default_out
 
-    # ─── OUTBOUND FLIGHTS ──────────────────────────────────────────────────
+    # ─── Run all transport searches in parallel ─────────────────────────────
     air_out: list = []
-    if dep_code and arr_code:
-        air_out = _fetch_flights_serpapi(dep_code, arr_code, outbound_date)
-        if not air_out:
-            log("WARN", f"No direct flights found {dep_code}->{arr_code}.", C.YELLOW)
-    else:
-        log("WARN", f"Could not resolve IATA: dep={dep_code} arr={arr_code}", C.YELLOW)
-
-    # ─── RETURN FLIGHTS ────────────────────────────────────────────────────
     air_ret: list = []
-    if return_date and dep_code and arr_code:
-        air_ret = _fetch_flights_serpapi(arr_code, dep_code, return_date)
-        if not air_ret:
-            log("WARN", f"No return flights found {arr_code}->{dep_code}.", C.YELLOW)
-
-
-    # ── Ground / water transport variables ────────────────────────────────
-    rail_results:  list = []
-    road_results:  list = []
+    rail_results: list = []
+    road_results: list = []
     water_results: list = []
 
-    # ── 2. Trains (only if feasibility check confirmed availability) ──────
+    def _search_outbound_flights():
+        if dep_code and arr_code:
+            result = _fetch_flights_serpapi(dep_code, arr_code, outbound_date)
+            if not result:
+                log("WARN", f"No direct flights found {dep_code}->{arr_code}.", C.YELLOW)
+            return result
+        log("WARN", f"Could not resolve IATA: dep={dep_code} arr={arr_code}", C.YELLOW)
+        return []
 
-    if trains_available:
+    def _search_return_flights():
+        if return_date and dep_code and arr_code:
+            result = _fetch_flights_serpapi(arr_code, dep_code, return_date)
+            if not result:
+                log("WARN", f"No return flights found {arr_code}->{dep_code}.", C.YELLOW)
+            return result
+        return []
+
+    def _search_trains():
+        if not trains_available:
+            return []
         try:
             train_data = serpapi_search({
                 "engine": "google",
                 "q": f"{origin} to {destination} train schedule fare IRCTC",
-                "hl": "en",
-                "gl": "in",
-                "num": 6,
+                "hl": "en", "gl": "in", "num": 6,
             })
+            results = []
             for r in train_data.get("organic_results", [])[:5]:
-                title   = r.get("title", "").lower()
-                snippet = r.get("snippet", "")
-                link    = r.get("link", "")
+                title = r.get("title", "").lower()
                 if any(kw in title for kw in ["train", "rail", "irctc", "express", "rajdhani", "shatabdi", "intercity"]):
-                    rail_results.append({
-                        "name":    r.get("title", "Train Service"),
+                    results.append({
+                        "name": r.get("title", "Train Service"),
                         "duration": "See schedule",
-                        "price":   "Varies by class — check IRCTC",
-                        "class":   "Sleeper / AC / General",
-                        "details": snippet,
-                        "link":    link,
+                        "price": "Varies by class — check IRCTC",
+                        "class": "Sleeper / AC / General",
+                        "details": r.get("snippet", ""),
+                        "link": r.get("link", ""),
                     })
-            if not rail_results:
-                # Still available but search returned no specific trains
-                rail_results.append({
-                    "name":    f"Train: {origin} to {destination}",
-                    "duration": "Check IRCTC / local rail portal",
-                    "price":   "Varies by class",
-                    "class":   "Sleeper / AC",
-                })
+            if not results:
+                results.append({"name": f"Train: {origin} to {destination}", "duration": "Check IRCTC / local rail portal", "price": "Varies by class", "class": "Sleeper / AC"})
+            return results
         except Exception as e:
             log("WARN", f"Train SerpAPI search error: {e}", C.YELLOW)
-            rail_results.append({
-                "name":    f"Train: {origin} to {destination}",
-                "duration": "Check IRCTC",
-                "price":   "Varies",
-                "class":   "N/A",
-            })
-    else:
-        pass  # Don't add "not available" entries — only show modes that exist
+            return [{"name": f"Train: {origin} to {destination}", "duration": "Check IRCTC", "price": "Varies", "class": "N/A"}]
 
-    # ── 3. Buses / Road (only if feasibility check confirmed availability) ─
-    if buses_available:
+    def _search_buses():
+        if not buses_available:
+            return []
         try:
             bus_data = serpapi_search({
                 "engine": "google",
                 "q": f"{origin} to {destination} bus KSRTC road cab taxi route",
-                "hl": "en",
-                "gl": "in",
-                "num": 6,
+                "hl": "en", "gl": "in", "num": 6,
             })
+            results = []
             for r in bus_data.get("organic_results", [])[:5]:
-                title   = r.get("title", "").lower()
-                snippet = r.get("snippet", "")
-                link    = r.get("link", "")
+                title = r.get("title", "").lower()
                 if any(kw in title for kw in ["bus", "ksrtc", "tnstc", "road", "drive", "cab", "taxi", "coach"]):
-                    road_results.append({
-                        "type":     "Bus / Cab" if "bus" in title or "ksrtc" in title else "Self-drive / Cab",
+                    results.append({
+                        "type": "Bus / Cab" if "bus" in title or "ksrtc" in title else "Self-drive / Cab",
                         "duration": "Depends on route & traffic",
-                        "price":    "Varies — check operator portals",
+                        "price": "Varies — check operator portals",
                         "operator": r.get("title", "Road Transport"),
-                        "details":  snippet,
-                        "link":     link,
+                        "details": r.get("snippet", ""),
+                        "link": r.get("link", ""),
                     })
-            if not road_results:
-                road_results.append({
-                    "type":     "Bus / Self-drive",
-                    "duration": "Check local bus operators",
-                    "price":    "Varies",
-                    "operator": "State / private bus operators",
-                })
+            if not results:
+                results.append({"type": "Bus / Self-drive", "duration": "Check local bus operators", "price": "Varies", "operator": "State / private bus operators"})
+            return results
         except Exception as e:
             log("WARN", f"Bus/road SerpAPI search error: {e}", C.YELLOW)
-            road_results.append({
-                "type":     "Bus / Cab",
-                "duration": "Check locally",
-                "price":    "Varies",
-                "operator": "N/A",
-            })
-    else:
-        pass  # Don't add "not available" entries — only show modes that exist
+            return [{"type": "Bus / Cab", "duration": "Check locally", "price": "Varies", "operator": "N/A"}]
 
-    # ── 4. Ferry / boat (search regardless — only add if found) ──────────
-    try:
-        ferry_data = serpapi_search({
-            "engine": "google",
-            "q": f"{origin} to {destination} ferry boat cruise ship route",
-            "hl": "en",
-            "gl": "us",
-            "num": 4,
-        })
-        for r in ferry_data.get("organic_results", [])[:4]:
-            title   = r.get("title", "").lower()
-            snippet = r.get("snippet", "")
-            if any(kw in title for kw in ["ferry", "boat", "cruise", "ship", "sea route"]):
-                water_results.append({
-                    "type":     "Ferry / Boat / Cruise",
-                    "duration": "Varies",
-                    "price":    "Varies — check operator",
-                    "operator": r.get("title", "Waterway Transport"),
-                    "details":  snippet,
-                    "link":     r.get("link", ""),
-                })
-    except Exception as e:
-        log("WARN", f"Ferry SerpAPI search error: {e}", C.YELLOW)
+    def _search_ferry():
+        try:
+            ferry_data = serpapi_search({
+                "engine": "google",
+                "q": f"{origin} to {destination} ferry boat cruise ship route",
+                "hl": "en", "gl": "us", "num": 4,
+            })
+            results = []
+            for r in ferry_data.get("organic_results", [])[:4]:
+                title = r.get("title", "").lower()
+                if any(kw in title for kw in ["ferry", "boat", "cruise", "ship", "sea route"]):
+                    results.append({
+                        "type": "Ferry / Boat / Cruise",
+                        "duration": "Varies",
+                        "price": "Varies — check operator",
+                        "operator": r.get("title", "Waterway Transport"),
+                        "details": r.get("snippet", ""),
+                        "link": r.get("link", ""),
+                    })
+            return results
+        except Exception as e:
+            log("WARN", f"Ferry SerpAPI search error: {e}", C.YELLOW)
+            return []
+
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        f_air_out = executor.submit(_search_outbound_flights)
+        f_air_ret = executor.submit(_search_return_flights)
+        f_rail = executor.submit(_search_trains)
+        f_road = executor.submit(_search_buses)
+        f_water = executor.submit(_search_ferry)
+        air_out = f_air_out.result()
+        air_ret = f_air_ret.result()
+        rail_results = f_rail.result()
+        road_results = f_road.result()
+        water_results = f_water.result()
 
     return {
         # Outbound journey (origin → destination)
@@ -873,7 +859,10 @@ def tool_generate_detailed_plan(destination: str, duration_days: int, budget: st
                                     pass
         return day_objects
 
-    def _call_gemini(prompt: str, max_tokens: int = 4096) -> str:
+    _gemini_session = requests.Session()
+    _gemini_session.mount("https://", requests.adapters.HTTPAdapter(pool_maxsize=10, max_retries=1))
+
+    def _call_gemini(prompt: str, max_tokens: int = 6000) -> str:
         """Call Gemini via REST API. Returns raw text or empty string on failure."""
         if not GEMINI_API_KEY:
             return ""
@@ -883,7 +872,7 @@ def tool_generate_detailed_plan(destination: str, duration_days: int, budget: st
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.2}
             }
-            resp = requests.post(url, json=body, timeout=30)
+            resp = _gemini_session.post(url, json=body, timeout=60)
             if resp.status_code == 200:
                 data = resp.json()
                 return data["candidates"][0]["content"]["parts"][0]["text"]
@@ -947,28 +936,56 @@ Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","a
                     time.sleep(wait)
         return []
 
-    CHUNK_SIZE = _groq_chunk_size
-    CHUNK_DELAY = 2 if GEMINI_API_KEY else _groq_chunk_delay
+    CHUNK_SIZE = 10 if GEMINI_API_KEY else _groq_chunk_size
     all_days = []
-    prior_summary = ""
 
+    # Build chunk ranges
+    chunks = []
     for chunk_start in range(1, duration_days + 1, CHUNK_SIZE):
         chunk_end = min(chunk_start + CHUNK_SIZE - 1, duration_days)
-        if chunk_start > 1:
-            time.sleep(CHUNK_DELAY)
-        log("INFO", f"Generating days {chunk_start}-{chunk_end} of {duration_days}...", C.CYAN)
-        chunk_days = _generate_chunk(chunk_start, chunk_end, prior_summary)
-        all_days.extend(chunk_days)
-        if chunk_days:
-            titles = [d.get("title", f"Day {d.get('day', '?')}") for d in chunk_days]
-            prior_summary += f" Days {chunk_start}-{chunk_end}: {', '.join(titles)}."
+        chunks.append((chunk_start, chunk_end))
+
+    if GEMINI_API_KEY and len(chunks) > 1:
+        # Staggered parallel: fire 2 at a time with small gap to avoid connection floods
+        log("INFO", f"Generating {duration_days} days in {len(chunks)} chunks (2 parallel) via Gemini...", C.CYAN)
+        MAX_PARALLEL = 2
+        for batch_start in range(0, len(chunks), MAX_PARALLEL):
+            batch = chunks[batch_start:batch_start + MAX_PARALLEL]
+            if batch_start > 0:
+                time.sleep(3)
+            with ThreadPoolExecutor(max_workers=MAX_PARALLEL) as executor:
+                futures = {}
+                for i, (cs, ce) in enumerate(batch):
+                    if i > 0:
+                        time.sleep(2)
+                    log("INFO", f"Generating days {cs}-{ce} of {duration_days}...", C.CYAN)
+                    futures[executor.submit(_generate_chunk, cs, ce, "")] = (cs, ce)
+                for future in as_completed(futures):
+                    cs, ce = futures[future]
+                    try:
+                        chunk_days = future.result()
+                        all_days.extend(chunk_days)
+                    except Exception as e:
+                        log("WARN", f"Chunk days {cs}-{ce} failed: {e}", C.YELLOW)
+    else:
+        # Sequential generation (Groq fallback or single chunk)
+        prior_summary = ""
+        for chunk_start, chunk_end in chunks:
+            if chunk_start > 1:
+                time.sleep(_groq_chunk_delay if not GEMINI_API_KEY else 2)
+            log("INFO", f"Generating days {chunk_start}-{chunk_end} of {duration_days}...", C.CYAN)
+            chunk_days = _generate_chunk(chunk_start, chunk_end, prior_summary)
+            all_days.extend(chunk_days)
+            if chunk_days:
+                titles = [d.get("title", f"Day {d.get('day', '?')}") for d in chunk_days]
+                prior_summary += f" Days {chunk_start}-{chunk_end}: {', '.join(titles)}."
 
     # Validation: check for missing days and fill gaps
     existing_day_nums = {d.get("day") for d in all_days}
     missing = [d for d in range(1, duration_days + 1) if d not in existing_day_nums]
 
     if missing:
-        log("WARN", f"Missing days after chunked generation: {missing}. Retrying missing days.", C.YELLOW)
+        log("WARN", f"Missing days after generation: {missing}. Retrying...", C.YELLOW)
         for retry in range(3):
             if not missing:
                 break
@@ -976,8 +993,8 @@ Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","a
                 chunk_missing = missing[ms:ms + CHUNK_SIZE]
                 if not chunk_missing:
                     break
-                time.sleep(CHUNK_DELAY)
-                chunk_days = _generate_chunk(chunk_missing[0], chunk_missing[-1], prior_summary)
+                time.sleep(2)
+                chunk_days = _generate_chunk(chunk_missing[0], chunk_missing[-1], "")
                 for d in chunk_days:
                     if d.get("day") in missing:
                         all_days.append(d)
@@ -1520,10 +1537,15 @@ def run_phase_2(gathered_info: dict) -> tuple[str, list, dict, dict]:
     log("PHASE", "PHASE 2 - Deterministic StateGraph pipeline starting", C.YELLOW)
     log("INFO", f"Origin={gathered_info.get('origin')} | Destination={gathered_info.get('destination')} | Duration={gathered_info.get('duration_days')}d | Budget={gathered_info.get('budget')} | Travelers={gathered_info.get('travelers')}", C.WHITE)
 
-    def node_parallel_data(state: AgentState):
-        """Run stays, food, and attractions in parallel since they're independent."""
-        with ThreadPoolExecutor(max_workers=3) as executor:
+    def node_all_data(state: AgentState):
+        """Run feasibility+transport and stays+food+attractions in parallel."""
+        def _fetch_transport(s):
+            node_feasibility(s)
+            node_transport(s)
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
             futures = {
+                executor.submit(_fetch_transport, state): "transport",
                 executor.submit(node_stays, state): "stays",
                 executor.submit(node_food, state): "food",
                 executor.submit(node_attractions, state): "attractions",
@@ -1536,17 +1558,13 @@ def run_phase_2(gathered_info: dict) -> tuple[str, list, dict, dict]:
                     log("WARN", f"Parallel node '{name}' failed: {e}", C.YELLOW)
         return state
 
-    # Build StateGraph — feasibility → transport → (stays+food+attractions parallel) → itinerary
+    # Build StateGraph — all data in parallel → itinerary
     builder = StateGraph(AgentState)
-    builder.add_node("feasibility", node_feasibility)
-    builder.add_node("transport", node_transport)
-    builder.add_node("parallel_data", node_parallel_data)
+    builder.add_node("all_data", node_all_data)
     builder.add_node("itinerary", node_itinerary)
 
-    builder.add_edge(START, "feasibility")
-    builder.add_edge("feasibility", "transport")
-    builder.add_edge("transport", "parallel_data")
-    builder.add_edge("parallel_data", "itinerary")
+    builder.add_edge(START, "all_data")
+    builder.add_edge("all_data", "itinerary")
     builder.add_edge("itinerary", END)
 
     graph = builder.compile()
