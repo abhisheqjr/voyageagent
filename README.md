@@ -2,7 +2,7 @@
 
 An intelligent, agentic travel planning application that uses **LLM-powered conversational AI** to build personalized travel itineraries with **real-time data** from flights, hotels, restaurants, and attractions.
 
-Built with **Flask**, **LangChain/LangGraph**, **Groq LLM**, and **SerpAPI** — containerized with **Docker** and automated with **GitHub Actions CI/CD**.
+Built with **Flask**, **LangChain/LangGraph**, **Gemini Flash + Groq LLM** (dual-model architecture), and **SerpAPI** — containerized with **Docker** and automated with **GitHub Actions CI/CD**.
 
 ---
 
@@ -19,18 +19,19 @@ User (Browser)
                             |
                +------------+------------+
                v            v            v
-         +----------+ +----------+ +----------+
-         | Groq API | | SerpAPI  | | Supabase |
-         | (LLM)    | | (Search) | | (DB)     |
-         +----------+ +----------+ +----------+
+         +----------+ +----------+ +----------+ +------------+
+         | Gemini   | | Groq API | | SerpAPI  | | Supabase   |
+         | (Itin.)  | | (Chat)   | | (Search) | | (DB)       |
+         +----------+ +----------+ +----------+ +------------+
 ```
 
 **How it works:**
 1. User chats naturally — "Plan a 3-day trip to Goa"
-2. LangGraph agent extracts trip details (destination, dates, budget, interests)
-3. SerpAPI fetches real-time flights, hotels, restaurants, and attractions
-4. Groq LLM synthesizes everything into a structured day-by-day itinerary
+2. LangGraph agent (Groq Qwen 3) extracts trip details (destination, dates, budget, interests)
+3. SerpAPI fetches real-time flights, hotels, restaurants, and attractions — all in parallel
+4. Gemini Flash generates the day-by-day itinerary in parallel chunks (Groq as fallback)
 5. Frontend renders the itinerary with interactive cards, timeline, and PDF export
+6. All prices displayed in INR (₹) for Indian users
 
 ---
 
@@ -99,50 +100,45 @@ The Qwen model occasionally generates malformed tool calls (e.g., calling `Trip 
 START
   |
   v
-+-------------------+
-| 1. Feasibility    |  ← Can you fly/train/bus between these cities?
-+-------------------+
++-------------------------------------------------------+
+|              ALL DATA (parallel)                      |
+|                                                       |
+|  Thread 1: Feasibility → Transport                    |
+|            (flights, trains, buses, ferry in parallel) |
+|  Thread 2: Accommodations (Google Hotels)             |
+|  Thread 3: Restaurants (Google Maps)                  |
+|  Thread 4: Attractions (Google Maps)                  |
++-------------------------------------------------------+
   |
   v
-+-------------------+
-| 2. Transport      |  ← Fetch real flights (Google Flights API)
-+-------------------+     + trains/buses based on feasibility
-  |
-  v
-+-------------------+
-| 3. Accommodations |  ← Google Hotels: 6 real hotels with prices
-+-------------------+
-  |
-  v
-+-------------------+
-| 4. Restaurants    |  ← Google Maps: 6 restaurants with ratings
-+-------------------+
-  |
-  v
-+-------------------+
-| 5. Attractions    |  ← Google Maps: 8 attractions with details
-+-------------------+
-  |
-  v
-+-------------------+
-| 6. Itinerary      |  ← Groq LLM synthesizes all tool data into
-|    Generation     |     a day-by-day JSON plan
-+-------------------+
++-------------------------------------------------------+
+|  Itinerary Generation (Gemini Flash, Groq fallback)   |
+|  10-day chunks, 2 parallel via ThreadPoolExecutor     |
+|  Validation: exactly 1..N days, retry missing days    |
++-------------------------------------------------------+
   |
   v
  END → Return to frontend
 ```
 
 **How it works (`run_phase_2` in `app.py`):**
-1. `StateGraph` from LangGraph defines 6 nodes connected in a fixed sequence (no branching, no LLM routing)
-2. Each node calls one SerpAPI tool and stores results in shared `AgentState`
-3. The final `node_itinerary` sends compressed summaries of all tool results to Groq, which generates a structured JSON itinerary
-4. The pipeline is **deterministic** — the same inputs always trigger the same tool sequence, unlike a ReAct agent that decides which tool to call next
+1. `StateGraph` from LangGraph defines 2 nodes: `all_data` (parallel fetch) → `itinerary` (chunked generation)
+2. `all_data` uses `ThreadPoolExecutor(max_workers=4)` to run feasibility+transport, stays, food, and attractions simultaneously
+3. Transport sub-queries (outbound flights, return flights, trains, buses, ferry) also run in parallel within their thread
+4. `node_itinerary` generates the plan in 10-day chunks using **Gemini Flash** (primary) with **Groq** as fallback, 2 chunks in parallel
+5. After merging, validation ensures days 1..N are present — missing days are regenerated (up to 3 retries)
+6. The pipeline is **deterministic** — the same inputs always trigger the same tool sequence, unlike a ReAct agent
 
 **Why StateGraph instead of ReAct:**
 - ReAct agents can skip tools, call them in wrong order, or loop endlessly
-- StateGraph guarantees all 6 data sources are queried every time
+- StateGraph guarantees all data sources are queried every time
 - More predictable, debuggable, and cost-efficient (fewer LLM reasoning tokens)
+
+**Dual-Model Architecture:**
+- **Gemini 3.5 Flash Lite** — primary itinerary generator (fast, generous free tier, no OTPM bottleneck)
+- **Groq Qwen 3 (27B)** — Phase 1 conversational agent + fallback itinerary generator
+- Auto-fallback: Gemini (4 retries with backoff) → Groq (3 retries with rate limit handling)
+- 30-day trip generates in ~3 minutes (down from ~15 minutes with Groq alone)
 
 ### SerpAPI Tool Implementations
 
@@ -154,7 +150,7 @@ START
 | `tool_fetch_restaurants` | `google_maps` | Restaurant names, ratings, cuisine types, addresses |
 | `tool_fetch_attractions` | `google_maps` | Tourist spots, ratings, entry fees, descriptions |
 | `tool_search_travel_info` | `google` | Visa info, weather, local customs, currency |
-| `tool_generate_detailed_plan` | Groq LLM (not SerpAPI) | Day-by-day itinerary synthesized from all tool data |
+| `tool_generate_detailed_plan` | Gemini Flash + Groq fallback | Day-by-day itinerary in parallel 10-day chunks |
 
 **IATA Resolver (`_resolve_iata`):** Converts city names to airport codes. Uses a 50+ city lookup table first, then falls back to a SerpAPI Google search with regex extraction from snippets. Handles metropolitan codes (NYC→JFK, LON→LHR) via `METRO_TO_AIRPORT` mapping.
 
@@ -393,7 +389,7 @@ The `/download-pdf` endpoint generates a styled PDF brochure:
 |--------------|-----------------------------------------|------------------------------------|
 | **Frontend** | HTML, CSS, JavaScript                   | Dark-themed responsive dashboard   |
 | **Backend**  | Flask (Python)                          | REST API + NDJSON streaming        |
-| **AI/LLM**   | Groq (Qwen 3.8-27B) + LangChain        | Conversational agent + planning    |
+| **AI/LLM**   | Gemini Flash + Groq Qwen 3 + LangChain | Dual-model: itinerary + chat agent |
 | **Data**     | SerpAPI (Google Search)                 | Real-time flights, hotels, food    |
 | **Database** | Supabase (PostgreSQL)                   | Users, sessions, chat history      |
 | **Container**| Docker + Docker Compose                 | Containerization + orchestration   |
@@ -557,7 +553,10 @@ Push to GitHub
 | **Health Monitoring**      | `/health` endpoint with dependency checks             |
 | **Secrets Management**     | .env files, .gitignore, GitHub Secrets                |
 | **Password Security**      | bcrypt adaptive hashing for all stored passwords      |
-| **Error Resilience**       | LLM retry logic (3 attempts) for malformed tool calls |
+| **Dual-Model Failover**    | Gemini primary → Groq fallback with adaptive retries  |
+| **Parallel Processing**    | ThreadPoolExecutor for concurrent API calls and chunks|
+| **N/A Data Filtering**     | Backend + frontend filter out unavailable services    |
+| **Error Resilience**       | LLM retry logic (4 Gemini + 3 Groq attempts)         |
 | **Input Parsing**          | Multi-city destination extraction for IATA resolution |
 | **Localization**           | INR currency for flights, hotels, and budget prompts  |
 | **12-Factor App**          | Config from environment, stateless processes          |
