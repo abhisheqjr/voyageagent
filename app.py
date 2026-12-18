@@ -906,7 +906,7 @@ Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","a
 
         # Try Gemini first (fast, no OTPM bottleneck)
         if GEMINI_API_KEY:
-            for attempt in range(2):
+            for attempt in range(4):
                 content = _call_gemini(chunk_prompt)
                 if content:
                     days = _extract_days_json(content)
@@ -914,7 +914,9 @@ Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","a
                         log("OK", f"Chunk days {chunk_start}-{chunk_end}: parsed {len(days)} days via Gemini (attempt {attempt+1})", C.GREEN)
                         return days
                     log("WARN", f"Chunk days {chunk_start}-{chunk_end}: Gemini returned no valid JSON (attempt {attempt+1})", C.YELLOW)
-                time.sleep(2)
+                wait = 3 * (attempt + 1)
+                log("INFO", f"Gemini retry in {wait}s...", C.CYAN)
+                time.sleep(wait)
 
         # Fallback to Groq
         global _groq_chunk_delay, _groq_hit_otpm
@@ -967,7 +969,7 @@ Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","a
 
     if missing:
         log("WARN", f"Missing days after chunked generation: {missing}. Retrying missing days.", C.YELLOW)
-        for retry in range(2):
+        for retry in range(3):
             if not missing:
                 break
             for ms in range(0, len(missing), CHUNK_SIZE):
