@@ -942,11 +942,18 @@ document.addEventListener("DOMContentLoaded", () => {
             return card;
         }
 
+        function isUsableTransport(opt) {
+            const title = (opt.airline || opt.name || opt.type || "").toLowerCase();
+            if (title.includes("not available") || title.includes("not found") || title.includes("airport code not found") || title.includes("no ")) return false;
+            if (opt.price === "N/A" && opt.duration === "N/A") return false;
+            return true;
+        }
+
         // Outbound grid
         transportGrid.innerHTML = "";
         let hasOutbound = false;
         transportModes.forEach(mode => {
-            (outbound[mode.key] || []).forEach(opt => {
+            (outbound[mode.key] || []).filter(isUsableTransport).forEach(opt => {
                 hasOutbound = true;
                 transportGrid.appendChild(buildTransportCard(opt, mode));
             });
@@ -954,12 +961,12 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("sectionTransport").style.display = hasOutbound ? "block" : "none";
 
         // Return grid
-        const hasReturnData = transportModes.some(m => (returnJ[m.key] || []).length > 0);
+        const hasReturnData = transportModes.some(m => (returnJ[m.key] || []).filter(isUsableTransport).length > 0);
         if (hasReturnData) {
             returnTransportGrid.innerHTML = "";
             let hasReturn = false;
             transportModes.forEach(mode => {
-                (returnJ[mode.key] || []).forEach(opt => {
+                (returnJ[mode.key] || []).filter(isUsableTransport).forEach(opt => {
                     hasReturn = true;
                     returnTransportGrid.appendChild(buildTransportCard(opt, mode));
                 });
@@ -969,9 +976,9 @@ document.addEventListener("DOMContentLoaded", () => {
             returnTransportSection.style.display = "none";
         }
 
-        // 2. Render Stay Options (6 hotels)
+        // 2. Render Stay Options (6 hotels) — filter out entries with no useful data
         hotelsGrid.innerHTML = "";
-        const hotels = itinerary.stay_options || [];
+        const hotels = (itinerary.stay_options || []).filter(h => h.name && h.price !== "N/A");
         hotels.forEach(hotel => {
             const card = document.createElement("div");
             card.className = "mini-hotel-card";
@@ -1043,9 +1050,9 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         document.getElementById("sectionHotels").style.display = hotels.length > 0 ? "block" : "none";
 
-        // 3. Render Famous Food & Dining (6 restaurants)
+        // 3. Render Famous Food & Dining (6 restaurants) — filter out entries with no useful data
         foodGrid.innerHTML = "";
-        const dining = itinerary.food_options || [];
+        const dining = (itinerary.food_options || []).filter(r => r.restaurant && r.rating !== "N/A");
         dining.forEach(item => {
             const card = document.createElement("div");
             card.className = "mini-hotel-card";
@@ -1106,7 +1113,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         // 4. Render Attractions (8 spots)
         attractionsGrid.innerHTML = "";
-        const spots = itinerary.attractions || [];
+        const spots = (itinerary.attractions || []).filter(a => a.name && a.rating !== "N/A");
         spots.forEach(spot => {
             const card = document.createElement("div");
             card.className = "attraction-card";

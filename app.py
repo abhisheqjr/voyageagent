@@ -2,6 +2,7 @@ import os
 import json
 import time
 import requests
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from flask import Flask, request, jsonify, render_template, send_file, Response, session, redirect, url_for
 from dotenv import load_dotenv
 from groq import Groq
@@ -469,35 +470,16 @@ def tool_fetch_transport_options(
     if dep_code and arr_code:
         air_out = _fetch_flights_serpapi(dep_code, arr_code, outbound_date)
         if not air_out:
-            log("WARN", f"No direct flights found {dep_code}->{arr_code}. Trying connecting search.", C.YELLOW)
-            # SerpAPI sometimes returns connecting flights in a separate key — already handled.
-            # If still empty, report clearly.
-            air_out.append({
-                "airline":  "No flights found for this date — check airline portals directly",
-                "duration": "N/A",
-                "price":    "N/A",
-                "departure": outbound_date,
-            })
+            log("WARN", f"No direct flights found {dep_code}->{arr_code}.", C.YELLOW)
     else:
         log("WARN", f"Could not resolve IATA: dep={dep_code} arr={arr_code}", C.YELLOW)
-        air_out.append({
-            "airline":  f"Airport code not found for '{origin if not dep_code else destination}' — check airline portals",
-            "duration": "N/A",
-            "price":    "N/A",
-            "departure": outbound_date,
-        })
 
     # ─── RETURN FLIGHTS ────────────────────────────────────────────────────
     air_ret: list = []
     if return_date and dep_code and arr_code:
-        air_ret = _fetch_flights_serpapi(arr_code, dep_code, return_date)   # reversed direction
+        air_ret = _fetch_flights_serpapi(arr_code, dep_code, return_date)
         if not air_ret:
-            air_ret.append({
-                "airline":  "No return flights found for this date — check airline portals directly",
-                "duration": "N/A",
-                "price":    "N/A",
-                "departure": return_date,
-            })
+            log("WARN", f"No return flights found {arr_code}->{dep_code}.", C.YELLOW)
 
 
     # ── Ground / water transport variables ────────────────────────────────
@@ -546,14 +528,7 @@ def tool_fetch_transport_options(
                 "class":   "N/A",
             })
     else:
-        rail_results.append({
-            "name":    "No Train Service Available",
-            "duration": "N/A",
-            "price":   "N/A",
-            "class":   "N/A",
-            "details": f"Train travel between {origin} and {destination} is not possible "
-                       f"(ocean/continent barrier or no rail connection confirmed by live search).",
-        })
+        pass  # Don't add "not available" entries — only show modes that exist
 
     # ── 3. Buses / Road (only if feasibility check confirmed availability) ─
     if buses_available:
@@ -594,14 +569,7 @@ def tool_fetch_transport_options(
                 "operator": "N/A",
             })
     else:
-        road_results.append({
-            "type":     "No Bus/Road Route Available",
-            "duration": "N/A",
-            "price":    "N/A",
-            "operator": "N/A",
-            "details":  f"Road/bus travel between {origin} and {destination} is not possible "
-                        f"(ocean/continent barrier or no road connection confirmed by live search).",
-        })
+        pass  # Don't add "not available" entries — only show modes that exist
 
     # ── 4. Ferry / boat (search regardless — only add if found) ──────────
     try:
@@ -638,14 +606,8 @@ def tool_fetch_transport_options(
         # Return journey (destination → origin) — empty if no return_date supplied
         "return": {
             "air":   air_ret,
-            "rail":  rail_results if trains_available else [{
-                "name": "No Train Service Available", "duration": "N/A", "price": "N/A", "class": "N/A",
-                "details": f"Train travel between {destination} and {origin} is not possible.",
-            }],
-            "road":  road_results if buses_available else [{
-                "type": "No Bus/Road Route Available", "duration": "N/A", "price": "N/A", "operator": "N/A",
-                "details": f"Road/bus travel between {destination} and {origin} is not possible.",
-            }],
+            "rail":  rail_results if trains_available else [],
+            "road":  road_results if buses_available else [],
             "water": water_results,
         },
         # Keep legacy flat keys so existing code doesn't break
@@ -1518,22 +1480,33 @@ def run_phase_2(gathered_info: dict) -> tuple[str, list, dict, dict]:
     log("PHASE", "PHASE 2 - Deterministic StateGraph pipeline starting", C.YELLOW)
     log("INFO", f"Origin={gathered_info.get('origin')} | Destination={gathered_info.get('destination')} | Duration={gathered_info.get('duration_days')}d | Budget={gathered_info.get('budget')} | Travelers={gathered_info.get('travelers')}", C.WHITE)
 
-    # Build StateGraph
+    def node_parallel_data(state: AgentState):
+        """Run stays, food, and attractions in parallel since they're independent."""
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            futures = {
+                executor.submit(node_stays, state): "stays",
+                executor.submit(node_food, state): "food",
+                executor.submit(node_attractions, state): "attractions",
+            }
+            for future in as_completed(futures):
+                name = futures[future]
+                try:
+                    future.result()
+                except Exception as e:
+                    log("WARN", f"Parallel node '{name}' failed: {e}", C.YELLOW)
+        return state
+
+    # Build StateGraph — feasibility → transport → (stays+food+attractions parallel) → itinerary
     builder = StateGraph(AgentState)
     builder.add_node("feasibility", node_feasibility)
     builder.add_node("transport", node_transport)
-    builder.add_node("stays", node_stays)
-    builder.add_node("food", node_food)
-    builder.add_node("attractions", node_attractions)
+    builder.add_node("parallel_data", node_parallel_data)
     builder.add_node("itinerary", node_itinerary)
 
-    # Define edges - perfectly sequential execution
     builder.add_edge(START, "feasibility")
     builder.add_edge("feasibility", "transport")
-    builder.add_edge("transport", "stays")
-    builder.add_edge("stays", "food")
-    builder.add_edge("food", "attractions")
-    builder.add_edge("attractions", "itinerary")
+    builder.add_edge("transport", "parallel_data")
+    builder.add_edge("parallel_data", "itinerary")
     builder.add_edge("itinerary", END)
 
     graph = builder.compile()
