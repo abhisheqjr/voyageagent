@@ -214,7 +214,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             // Ensure user input is re-enabled to allow continuing the conversation in historic chats
             userInput.disabled = false;
-            userInput.placeholder = "Tell me more about your preferences...";
+            userInput.placeholder = "Tell me about your trip...";
             const sendBtn = document.getElementById("sendBtn");
             if (sendBtn) sendBtn.disabled = false;
 
@@ -234,7 +234,7 @@ document.addEventListener("DOMContentLoaded", () => {
         displayWelcome.style.display = "flex";
         itineraryWrapper.style.display = "none";
         userInput.disabled = false;
-        userInput.placeholder = "E.g., 4 days in Paris on a mid-range budget...";
+        userInput.placeholder = "Tell me about your trip...";
         document.getElementById("sendBtn").disabled = false;
     }
 
@@ -356,7 +356,8 @@ document.addEventListener("DOMContentLoaded", () => {
     // Auto-resize textarea as user types
     userInput.addEventListener("input", () => {
         userInput.style.height = "auto";
-        userInput.style.height = Math.min(userInput.scrollHeight, 120) + "px";
+        userInput.style.height = Math.min(userInput.scrollHeight, 150) + "px";
+        userInput.style.overflowY = userInput.scrollHeight > 150 ? "auto" : "hidden";
     });
 
     // Enter sends, Shift+Enter / Ctrl+Enter inserts newline
@@ -799,7 +800,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 
                 // Re-enable chat inputs to let user send more messages
                 userInput.disabled = false;
-                userInput.placeholder = "Tell me more about your preferences...";
+                userInput.placeholder = "Tell me about your trip...";
                 const sendBtn = document.getElementById("sendBtn");
                 if (sendBtn) sendBtn.disabled = false;
             } catch (err) {
@@ -811,7 +812,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 
                 // Re-enable chat inputs on error
                 userInput.disabled = false;
-                userInput.placeholder = "Tell me more about your preferences...";
+                userInput.placeholder = "Tell me about your trip...";
                 const sendBtn = document.getElementById("sendBtn");
                 if (sendBtn) sendBtn.disabled = false;
             }
@@ -821,7 +822,7 @@ document.addEventListener("DOMContentLoaded", () => {
         card.querySelector("#btn-reject-fresh").addEventListener("click", () => {
             // Re-enable inputs for user to continue typing
             userInput.disabled = false;
-            userInput.placeholder = "E.g., 4 days in Paris on a mid-range budget...";
+            userInput.placeholder = "Tell me about your trip...";
             const sendBtn = document.getElementById("sendBtn");
             if (sendBtn) sendBtn.disabled = false;
 

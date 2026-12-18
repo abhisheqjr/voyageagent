@@ -32,6 +32,12 @@ SERPAPI_API_KEY = os.getenv("SERPAPI_API_KEY")
 
 GROQ_MODEL = "qwen/qwen3.8-27b"
 
+# Adaptive rate limit — starts with safe defaults, speeds up if no OTPM errors
+_groq_chunk_delay = int(os.getenv("GROQ_CHUNK_DELAY", "62"))
+_groq_max_tokens = int(os.getenv("GROQ_MAX_TOKENS", "950"))
+_groq_chunk_size = int(os.getenv("GROQ_CHUNK_SIZE", "2"))
+_groq_hit_otpm = False
+
 # ─────────────────────────────────────────────
 # SUPABASE INITIALIZATION
 # ─────────────────────────────────────────────
@@ -911,37 +917,43 @@ def tool_generate_detailed_plan(destination: str, duration_days: int, budget: st
 Return ONLY a JSON array in ```json``` block. EXACTLY {chunk_size} days numbered {chunk_start}-{chunk_end}. Keep each field under 10 words.
 Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","activity":"...","food":"...","transport":"..."}},"lunch":{{"time":"12:30-14:00","activity":"...","food":"...","transport":"..."}},"afternoon":{{"time":"14:30-17:30","activity":"...","food":"...","transport":"..."}},"dinner":{{"time":"18:00-20:00","activity":"...","food":"...","transport":"..."}},"evening":{{"time":"20:30-22:00","activity":"...","food":"...","transport":"..."}}}}]"""
 
+        global _groq_chunk_delay, _groq_hit_otpm
         for attempt in range(3):
             try:
                 response = client.chat.completions.create(
                     model=GROQ_MODEL,
                     messages=[{"role": "user", "content": chunk_prompt}],
                     temperature=0.2 if attempt == 0 else 0.1,
-                    max_tokens=950
+                    max_tokens=_groq_max_tokens
                 )
                 content = response.choices[0].message.content or ""
                 days = _extract_days_json(content)
                 if days:
                     log("OK", f"Chunk days {chunk_start}-{chunk_end}: parsed {len(days)} days (attempt {attempt+1})", C.GREEN)
+                    if not _groq_hit_otpm and _groq_chunk_delay > 10:
+                        _groq_chunk_delay = 2
                     return days
                 log("WARN", f"Chunk days {chunk_start}-{chunk_end}: no valid days (attempt {attempt+1})", C.YELLOW)
             except Exception as e:
                 err_str = str(e)
                 log("WARN", f"Chunk days {chunk_start}-{chunk_end} error (attempt {attempt+1}): {err_str[:200]}", C.YELLOW)
                 if "rate_limit" in err_str or "429" in err_str:
-                    wait = 65 * (attempt + 1)
+                    _groq_hit_otpm = True
+                    _groq_chunk_delay = max(_groq_chunk_delay, 62)
+                    wait = _groq_chunk_delay * (attempt + 1)
                     log("INFO", f"Rate limited — waiting {wait}s before retry...", C.CYAN)
                     time.sleep(wait)
         return []
 
-    CHUNK_SIZE = 2
+    CHUNK_SIZE = _groq_chunk_size
+    CHUNK_DELAY = _groq_chunk_delay
     all_days = []
     prior_summary = ""
 
     for chunk_start in range(1, duration_days + 1, CHUNK_SIZE):
         chunk_end = min(chunk_start + CHUNK_SIZE - 1, duration_days)
         if chunk_start > 1:
-            time.sleep(62)
+            time.sleep(CHUNK_DELAY)
         log("INFO", f"Generating days {chunk_start}-{chunk_end} of {duration_days}...", C.CYAN)
         chunk_days = _generate_chunk(chunk_start, chunk_end, prior_summary)
         all_days.extend(chunk_days)
@@ -962,7 +974,7 @@ Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","a
                 chunk_missing = missing[ms:ms + CHUNK_SIZE]
                 if not chunk_missing:
                     break
-                time.sleep(62)
+                time.sleep(CHUNK_DELAY)
                 chunk_days = _generate_chunk(chunk_missing[0], chunk_missing[-1], prior_summary)
                 for d in chunk_days:
                     if d.get("day") in missing:
