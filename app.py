@@ -33,10 +33,15 @@ SERPAPI_API_KEY = os.getenv("SERPAPI_API_KEY")
 
 GROQ_MODEL = "qwen/qwen3.8-27b"
 
-# Adaptive rate limit — starts with safe defaults, speeds up if no OTPM errors
+# Gemini config — used as primary for itinerary generation (much higher free-tier limits)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+
+# Adaptive rate limit for Groq — used as fallback if Gemini is unavailable
 _groq_chunk_delay = int(os.getenv("GROQ_CHUNK_DELAY", "62"))
 _groq_max_tokens = int(os.getenv("GROQ_MAX_TOKENS", "950"))
-_groq_chunk_size = int(os.getenv("GROQ_CHUNK_SIZE", "2"))
+_groq_chunk_size = int(os.getenv("GROQ_CHUNK_SIZE", "5"))
 _groq_hit_otpm = False
 
 # ─────────────────────────────────────────────
@@ -126,6 +131,7 @@ divider("=", C.CYAN)
 print(f"{C.CYAN}{C.BOLD}  [VoyageAgent]  Agentic AI Travel Planner  |  Real-Time SerpAPI + Groq{C.RESET}")
 print(f"{C.DIM}  Model   : {GROQ_MODEL}{C.RESET}")
 print(f"{C.DIM}  Groq    : {'OK - configured' if GROQ_API_KEY else 'MISSING - add to .env'}{C.RESET}")
+print(f"{C.DIM}  Gemini  : {'OK - ' + GEMINI_MODEL if GEMINI_API_KEY else 'NOT SET - using Groq only'}{C.RESET}")
 print(f"{C.DIM}  SerpAPI : {'OK - configured' if SERPAPI_API_KEY else 'MISSING - add to .env'}{C.RESET}")
 print(f"{C.DIM}  Supabase: {'OK - connected' if supabase else 'OFFLINE - using local storage'}{C.RESET}")
 divider("=", C.CYAN)
@@ -867,8 +873,27 @@ def tool_generate_detailed_plan(destination: str, duration_days: int, budget: st
                                     pass
         return day_objects
 
+    def _call_gemini(prompt: str, max_tokens: int = 4096) -> str:
+        """Call Gemini via REST API. Returns raw text or empty string on failure."""
+        if not GEMINI_API_KEY:
+            return ""
+        try:
+            url = f"{GEMINI_API_URL}/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+            body = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.2}
+            }
+            resp = requests.post(url, json=body, timeout=30)
+            if resp.status_code == 200:
+                data = resp.json()
+                return data["candidates"][0]["content"]["parts"][0]["text"]
+            log("WARN", f"Gemini HTTP {resp.status_code}: {resp.text[:150]}", C.YELLOW)
+        except Exception as e:
+            log("WARN", f"Gemini error: {str(e)[:150]}", C.YELLOW)
+        return ""
+
     def _generate_chunk(chunk_start: int, chunk_end: int, prior_summary: str) -> list:
-        """Generate a chunk of days (e.g. days 6-10 of 20)."""
+        """Generate a chunk of days. Uses Gemini first (fast, generous limits), falls back to Groq."""
         chunk_size = chunk_end - chunk_start + 1
         context_line = ""
         if prior_summary:
@@ -879,6 +904,19 @@ def tool_generate_detailed_plan(destination: str, duration_days: int, budget: st
 Return ONLY a JSON array in ```json``` block. EXACTLY {chunk_size} days numbered {chunk_start}-{chunk_end}. Keep each field under 10 words.
 Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","activity":"...","food":"...","transport":"..."}},"lunch":{{"time":"12:30-14:00","activity":"...","food":"...","transport":"..."}},"afternoon":{{"time":"14:30-17:30","activity":"...","food":"...","transport":"..."}},"dinner":{{"time":"18:00-20:00","activity":"...","food":"...","transport":"..."}},"evening":{{"time":"20:30-22:00","activity":"...","food":"...","transport":"..."}}}}]"""
 
+        # Try Gemini first (fast, no OTPM bottleneck)
+        if GEMINI_API_KEY:
+            for attempt in range(2):
+                content = _call_gemini(chunk_prompt)
+                if content:
+                    days = _extract_days_json(content)
+                    if days:
+                        log("OK", f"Chunk days {chunk_start}-{chunk_end}: parsed {len(days)} days via Gemini (attempt {attempt+1})", C.GREEN)
+                        return days
+                    log("WARN", f"Chunk days {chunk_start}-{chunk_end}: Gemini returned no valid JSON (attempt {attempt+1})", C.YELLOW)
+                time.sleep(2)
+
+        # Fallback to Groq
         global _groq_chunk_delay, _groq_hit_otpm
         for attempt in range(3):
             try:
@@ -891,24 +929,24 @@ Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","a
                 content = response.choices[0].message.content or ""
                 days = _extract_days_json(content)
                 if days:
-                    log("OK", f"Chunk days {chunk_start}-{chunk_end}: parsed {len(days)} days (attempt {attempt+1})", C.GREEN)
+                    log("OK", f"Chunk days {chunk_start}-{chunk_end}: parsed {len(days)} days via Groq (attempt {attempt+1})", C.GREEN)
                     if not _groq_hit_otpm and _groq_chunk_delay > 10:
                         _groq_chunk_delay = 2
                     return days
-                log("WARN", f"Chunk days {chunk_start}-{chunk_end}: no valid days (attempt {attempt+1})", C.YELLOW)
+                log("WARN", f"Chunk days {chunk_start}-{chunk_end}: Groq no valid days (attempt {attempt+1})", C.YELLOW)
             except Exception as e:
                 err_str = str(e)
-                log("WARN", f"Chunk days {chunk_start}-{chunk_end} error (attempt {attempt+1}): {err_str[:200]}", C.YELLOW)
+                log("WARN", f"Chunk days {chunk_start}-{chunk_end} Groq error (attempt {attempt+1}): {err_str[:200]}", C.YELLOW)
                 if "rate_limit" in err_str or "429" in err_str:
                     _groq_hit_otpm = True
                     _groq_chunk_delay = max(_groq_chunk_delay, 62)
                     wait = _groq_chunk_delay * (attempt + 1)
-                    log("INFO", f"Rate limited — waiting {wait}s before retry...", C.CYAN)
+                    log("INFO", f"Groq rate limited — waiting {wait}s before retry...", C.CYAN)
                     time.sleep(wait)
         return []
 
     CHUNK_SIZE = _groq_chunk_size
-    CHUNK_DELAY = _groq_chunk_delay
+    CHUNK_DELAY = 2 if GEMINI_API_KEY else _groq_chunk_delay
     all_days = []
     prior_summary = ""
 
