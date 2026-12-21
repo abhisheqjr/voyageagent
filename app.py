@@ -17,7 +17,7 @@ from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import secrets
 import bcrypt
 
@@ -25,8 +25,9 @@ load_dotenv()
 
 app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY") or os.urandom(32)
-# ↑ Random key on every start = old sessions are always invalidated on restart,
-#   forcing users to log in again. Set FLASK_SECRET_KEY in .env for persistent sessions.
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = os.getenv("FLASK_ENV") == "production"
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 SERPAPI_API_KEY = os.getenv("SERPAPI_API_KEY")
@@ -63,16 +64,27 @@ if SUPABASE_URL and SUPABASE_KEY:
         supabase = None
 
 # ─────────────────────────────────────────────
-# PASSWORD HASHING (bcrypt)
+# PASSWORD HASHING (bcrypt, with werkzeug legacy support)
 # ─────────────────────────────────────────────
+from werkzeug.security import check_password_hash as _werkzeug_check
+
 def hash_password(plain: str, **_kwargs) -> str:
     return bcrypt.hashpw(plain.encode(), bcrypt.gensalt()).decode()
 
 def verify_password(plain: str, stored: str) -> bool:
-    try:
-        return bcrypt.checkpw(plain.encode(), stored.encode())
-    except Exception:
+    if not stored:
         return False
+    # bcrypt hashes start with $2b$ or $2a$
+    if stored.startswith(("$2b$", "$2a$")):
+        try:
+            return bcrypt.checkpw(plain.encode(), stored.encode())
+        except Exception:
+            return False
+    # Werkzeug hashes (scrypt / pbkdf2) from older app versions
+    if stored.startswith(("scrypt:", "pbkdf2:")):
+        return _werkzeug_check(stored, plain)
+    # Reject any non-hashed password — force a password reset instead
+    return False
 
 # ─────────────────────────────────────────────
 # IN-MEMORY LOCAL STORAGE (used when Supabase is offline)
@@ -613,7 +625,6 @@ def tool_fetch_transport_options(
 @tool
 def tool_fetch_accommodations(location: str, budget: str, check_in: str = "", check_out: str = "") -> dict:
     """Fetches real-time hotel and accommodation options from Google Hotels via SerpAPI."""
-    """Fetch 6 real hotel options from SerpAPI Google Hotels with stars and amenities."""
     log("TOOL", f"fetch_accommodations -> location='{location}' budget='{budget}'", C.MAGENTA)
     today = datetime.now()
     default_in = (today + timedelta(days=30)).strftime("%Y-%m-%d")
@@ -674,7 +685,6 @@ def tool_fetch_accommodations(location: str, budget: str, check_in: str = "", ch
 @tool
 def tool_fetch_restaurants(location: str, cuisine_preferences: str = "") -> dict:
     """Fetches top-rated restaurants, cafes, and dining options via Google Maps SerpAPI."""
-    """Fetch 6 real restaurant/food options via SerpAPI Google Maps."""
     log("TOOL", f"fetch_restaurants -> location='{location}' cuisine='{cuisine_preferences}'", C.MAGENTA)
     query = f"best restaurants {cuisine_preferences} in {location}".strip()
     params = {
@@ -727,7 +737,6 @@ def tool_fetch_restaurants(location: str, cuisine_preferences: str = "") -> dict
 @tool
 def tool_fetch_attractions(location: str, interests: str = "", duration_days: int = 5) -> dict:
     """Fetches top tourist attractions, activities, and points of interest via Google Maps SerpAPI."""
-    """Fetch 8 real attractions and things to do via SerpAPI Google Maps."""
     log("TOOL", f"fetch_attractions -> location='{location}' interests='{interests}' days={duration_days}", C.MAGENTA)
     query = f"top tourist attractions {interests} in {location}".strip()
     params = {
@@ -780,7 +789,6 @@ def tool_fetch_attractions(location: str, interests: str = "", duration_days: in
 @tool
 def tool_search_travel_info(query: str) -> dict:
     """Searches Google for general travel information, local customs, visa details, or weather."""
-    """General travel information search via SerpAPI."""
     log("TOOL", f"search_travel_info -> query='{query}'", C.MAGENTA)
     params = {
         "engine": "google",
@@ -1432,7 +1440,6 @@ def node_transport(state: AgentState):
         "destination": gi.get("destination", ""),
         "travel_date": travel_date,
         "return_date": return_date,
-        "flights_available": f.get("flights_available", True),
         "trains_available": f.get("trains_available", True),
         "buses_available": f.get("buses_available", True)
     })
@@ -1648,21 +1655,12 @@ Output ONLY raw valid JSON like {{"title": "...", "summary": "..."}}. Do not use
         from groq import Groq
         client = Groq(api_key=api_key)
         
-        # Try primary model, fall back to llama-3.1-8b-instant if needed
-        try:
-            completion = client.chat.completions.create(
-                model=GROQ_MODEL,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.3,
-                max_tokens=150,
-            )
-        except Exception:
-            completion = client.chat.completions.create(
-                model=GROQ_MODEL,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.3,
-                max_tokens=150,
-            )
+        completion = client.chat.completions.create(
+            model=GROQ_MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+            max_tokens=150,
+        )
         
         response = completion.choices[0].message.content.strip()
         try:
@@ -1714,6 +1712,8 @@ def login():
                 session["user_id"] = local_user["id"]
                 session["username"] = local_user["username"]
                 session["just_logged_in"] = True
+                if not local_user["password_hash"].startswith(("$2b$", "$2a$")):
+                    local_user["password_hash"] = hash_password(password)
                 return jsonify({"status": "success"}), 200
             return jsonify({"error": "Invalid email or password."}), 400
 
@@ -1723,10 +1723,17 @@ def login():
                 return jsonify({"error": "Invalid email or password."}), 400
 
             user = res.data[0]
-            if verify_password(password, user.get("password_hash", "")):
+            stored_hash = user.get("password_hash", "")
+            if verify_password(password, stored_hash):
                 session["user_id"] = user["id"]
                 session["username"] = user["username"]
                 session["just_logged_in"] = True
+                # Migrate legacy hash to bcrypt on successful login
+                if not stored_hash.startswith(("$2b$", "$2a$")):
+                    try:
+                        supabase.table("users").update({"password_hash": hash_password(password)}).eq("id", user["id"]).execute()
+                    except Exception:
+                        pass
                 return jsonify({"status": "success"}), 200
             else:
                 return jsonify({"error": "Invalid email or password."}), 400
@@ -1943,12 +1950,13 @@ def register_send_otp():
         if email in _local_users:
             return jsonify({"error": "Email address already registered."}), 400
 
-    # Generate OTP
-    otp = str(random.randint(100000, 999999))
+    # Generate OTP (cryptographically secure)
+    otp = str(secrets.randbelow(900000) + 100000)
     session["reg_otp"] = otp
+    session["reg_otp_attempts"] = 0
     session["reg_email"] = email
     session["reg_username"] = username
-    session["reg_password"] = password
+    session["reg_password_hash"] = hash_password(password)
 
     if not send_otp_email(email, otp, mode="register"):
         return jsonify({"error": "Failed to send verification email. Please verify your SMTP settings."}), 500
@@ -1962,20 +1970,27 @@ def register_verify_otp():
     if not otp:
         return jsonify({"error": "OTP is required."}), 400
 
+    attempts = session.get("reg_otp_attempts", 0)
+    if attempts >= 5:
+        session.pop("reg_otp", None)
+        return jsonify({"error": "Too many failed attempts. Please request a new OTP."}), 429
+
     saved_otp = session.get("reg_otp")
     if not saved_otp or saved_otp != otp:
-        return jsonify({"error": "Invalid or expired OTP."}), 400
+        session["reg_otp_attempts"] = attempts + 1
+        remaining = 5 - (attempts + 1)
+        return jsonify({"error": f"Invalid or expired OTP. {remaining} attempts remaining."}), 400
 
     username = session.get("reg_username")
     email = session.get("reg_email")
-    password = session.get("reg_password")
+    password_hash = session.get("reg_password_hash")
 
-    if not username or not email or not password:
+    if not username or not email or not password_hash:
         return jsonify({"error": "Session expired. Please try registering again."}), 400
 
     if not supabase:
         new_id = str(_uuid.uuid4())
-        _local_users[email] = {"id": new_id, "username": username, "email": email, "password_hash": hash_password(password)}
+        _local_users[email] = {"id": new_id, "username": username, "email": email, "password_hash": password_hash}
         session.clear()
         session["user_id"] = new_id
         session["username"] = username
@@ -1986,7 +2001,7 @@ def register_verify_otp():
         new_user = {
             "username": username,
             "email": email,
-            "password_hash": hash_password(password)
+            "password_hash": password_hash
         }
         insert_res = supabase.table("users").insert(new_user).execute()
         if not insert_res.data:
@@ -2029,9 +2044,10 @@ def forgot_password_send_otp():
     if not user_found:
         return jsonify({"error": "Email address not found."}), 400
 
-    # Generate OTP
-    otp = str(random.randint(100000, 999999))
+    # Generate OTP (cryptographically secure)
+    otp = str(secrets.randbelow(900000) + 100000)
     session["forgot_otp"] = otp
+    session["forgot_otp_attempts"] = 0
     session["forgot_email"] = email
     session["forgot_otp_verified"] = False
 
@@ -2047,9 +2063,16 @@ def forgot_password_verify_otp():
     if not otp:
         return jsonify({"error": "OTP is required."}), 400
 
+    attempts = session.get("forgot_otp_attempts", 0)
+    if attempts >= 5:
+        session.pop("forgot_otp", None)
+        return jsonify({"error": "Too many failed attempts. Please request a new OTP."}), 429
+
     saved_otp = session.get("forgot_otp")
     if not saved_otp or saved_otp != otp:
-        return jsonify({"error": "Invalid or expired OTP."}), 400
+        session["forgot_otp_attempts"] = attempts + 1
+        remaining = 5 - (attempts + 1)
+        return jsonify({"error": f"Invalid or expired OTP. {remaining} attempts remaining."}), 400
 
     session["forgot_otp_verified"] = True
     return jsonify({"status": "success", "message": "OTP verified successfully."}), 200
@@ -2143,11 +2166,12 @@ def account_send_otp():
         except Exception as e:
             return jsonify({"error": "Database error."}), 500
 
-    # Generate OTP
-    otp = str(random.randint(100000, 999999))
+    # Generate OTP (cryptographically secure)
+    otp = str(secrets.randbelow(900000) + 100000)
     session["update_otp"] = otp
+    session["update_otp_attempts"] = 0
     session["update_username"] = username
-    session["update_password"] = password
+    session["update_password_hash"] = hash_password(password) if password else ""
     session["update_email"] = user_email
 
     if not send_otp_email(user_email, otp, mode="update"):
@@ -2166,12 +2190,19 @@ def account_verify_otp():
     if not otp:
         return jsonify({"error": "OTP is required."}), 400
 
+    attempts = session.get("update_otp_attempts", 0)
+    if attempts >= 5:
+        session.pop("update_otp", None)
+        return jsonify({"error": "Too many failed attempts. Please request a new OTP."}), 429
+
     saved_otp = session.get("update_otp")
     if not saved_otp or saved_otp != otp:
-        return jsonify({"error": "Invalid or expired OTP."}), 400
+        session["update_otp_attempts"] = attempts + 1
+        remaining = 5 - (attempts + 1)
+        return jsonify({"error": f"Invalid or expired OTP. {remaining} attempts remaining."}), 400
 
     update_username = session.get("update_username")
-    update_password = session.get("update_password")
+    update_password_hash = session.get("update_password_hash")
 
     if not update_username:
         return jsonify({"error": "Session expired. Please try updating again."}), 400
@@ -2181,33 +2212,33 @@ def account_verify_otp():
         for u in _local_users.values():
             if u["id"] == uid:
                 u["username"] = update_username
-                if update_password:
-                    u["password_hash"] = hash_password(update_password)
+                if update_password_hash:
+                    u["password_hash"] = update_password_hash
                 break
         session["username"] = update_username
         session.pop("update_otp", None)
         session.pop("update_username", None)
-        session.pop("update_password", None)
+        session.pop("update_password_hash", None)
         session.pop("update_email", None)
         return jsonify({"status": "success", "username": update_username, "message": "Account updated successfully!"}), 200
 
     try:
         user_id = session.get("user_id")
         update_payload = {"username": update_username}
-        if update_password:
-            update_payload["password_hash"] = hash_password(update_password)
-            
+        if update_password_hash:
+            update_payload["password_hash"] = update_password_hash
+
         update_res = supabase.table("users").update(update_payload).eq("id", user_id).execute()
         if not update_res.data:
             return jsonify({"error": "Failed to update account. Please try again."}), 500
 
         # Success: update session username
         session["username"] = update_username
-        
+
         # Clean update sessions
         session.pop("update_otp", None)
         session.pop("update_username", None)
-        session.pop("update_password", None)
+        session.pop("update_password_hash", None)
         session.pop("update_email", None)
 
         return jsonify({"status": "success", "username": update_username, "message": "Account updated successfully!"}), 200
@@ -2238,7 +2269,7 @@ def get_sessions():
         return jsonify(res.data), 200
     except Exception as e:
         log("ERROR", f"Supabase fetch error: {e}", C.RED)
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Failed to load sessions. Please try again."}), 500
 
 @app.route('/api/sessions', methods=['POST'])
 def create_session():
@@ -2258,7 +2289,7 @@ def create_session():
         return jsonify(res.data[0]), 201
     except Exception as e:
         log("ERROR", f"Supabase insert error: {e}", C.RED)
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Failed to create session. Please try again."}), 500
 
 @app.route('/api/sessions/<session_id>', methods=['DELETE'])
 def delete_session(session_id):
@@ -2277,7 +2308,8 @@ def delete_session(session_id):
         supabase.table("chat_sessions").delete().eq("id", session_id).execute()
         return jsonify({"status": "deleted"}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        log("ERROR", f"Session delete error: {e}", C.RED)
+        return jsonify({"error": "Failed to delete session. Please try again."}), 500
 
 @app.route('/api/sessions/<session_id>/messages', methods=['GET'])
 def get_session_messages(session_id):
@@ -2306,7 +2338,8 @@ def get_session_messages(session_id):
             "gathered_info": gathered_info
         }), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        log("ERROR", f"Messages fetch error: {e}", C.RED)
+        return jsonify({"error": "Failed to load messages. Please try again."}), 500
 
 
 @app.route('/chat', methods=['POST'])
@@ -2797,7 +2830,7 @@ def download_pdf():
         import traceback
         log("ERROR", f"PDF Brochure generation failed: {e}", C.RED)
         traceback.print_exc()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "PDF generation failed. Please try again."}), 500
 
 
 
@@ -2806,7 +2839,7 @@ def download_pdf():
 # ─────────────────────────────────────────────
 @app.route('/health', methods=['GET'])
 def health_check():
-    status = {"status": "healthy", "timestamp": datetime.utcnow().isoformat() + "Z"}
+    status = {"status": "healthy", "timestamp": datetime.now(timezone.utc).isoformat()}
     checks = {}
     overall_healthy = True
 
@@ -2842,4 +2875,4 @@ def health_check():
 
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    app.run(host='0.0.0.0', port=5000, debug=os.getenv("FLASK_ENV") != "production")

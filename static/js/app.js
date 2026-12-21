@@ -1,4 +1,15 @@
 // Handles UI interactions, chatbot processing logs, rendering itinerary timeline boards, and triggering PDF download
+
+function sanitizeHTML(str) {
+    if (!str) return "";
+    return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     const chatForm = document.getElementById("chatForm");
     const userInput = document.getElementById("userInput");
@@ -53,10 +64,10 @@ document.addEventListener("DOMContentLoaded", () => {
                 item.className = `session-item ${s.id === currentSessionId ? 'active' : ''}`;
                 item.innerHTML = `
                     <div style="width: 80%">
-                        <div class="session-title">${s.title}</div>
-                        <div class="session-date">${new Date(s.created_at).toLocaleDateString()}</div>
+                        <div class="session-title">${sanitizeHTML(s.title)}</div>
+                        <div class="session-date">${sanitizeHTML(new Date(s.created_at).toLocaleDateString())}</div>
                     </div>
-                    <button class="btn-delete-session" data-id="${s.id}"><i class="fa-solid fa-trash"></i></button>
+                    <button class="btn-delete-session" data-id="${sanitizeHTML(s.id)}"><i class="fa-solid fa-trash"></i></button>
                 `;
                 item.addEventListener("click", (e) => {
                     if (e.target.closest('.btn-delete-session')) {
@@ -134,7 +145,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 <i class="fa-solid fa-triangle-exclamation" style="color: #ef4444; font-size: 18px;"></i>
             </div>
             <h3 style="color: #0f172a; font-size: 15px; font-weight: 600; margin-bottom: 6px; margin-top: 0;">Delete Conversation</h3>
-            <p style="color: #64748b; font-size: 12px; margin-bottom: 18px; line-height: 1.4; padding: 0 4px;">Are you sure you want to delete <strong>"${sessionTitle}"</strong>?.</p>
+            <p style="color: #64748b; font-size: 12px; margin-bottom: 18px; line-height: 1.4; padding: 0 4px;">Are you sure you want to delete <strong>"${sanitizeHTML(sessionTitle)}"</strong>?</p>
             <div style="display: flex; gap: 8px; justify-content: center;">
                 <button id="btn-cancel-delete" style="flex: 1; padding: 8px 12px; border: 1px solid #e2e8f0; background: #ffffff; color: #334155; border-radius: 6px; font-weight: 500; font-size: 12px; cursor: pointer; transition: background-color 0.2s;">
                     Cancel
@@ -241,8 +252,9 @@ document.addEventListener("DOMContentLoaded", () => {
     function appendRawMessage(role, content) {
         const bubble = document.createElement("div");
         bubble.className = `chat-bubble ${role === 'user' ? 'user' : 'bot'}`;
-        let htmlContent = content.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-        bubble.innerHTML = `<p>${htmlContent}</p>`;
+        let safe = sanitizeHTML(content);
+        safe = safe.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+        bubble.innerHTML = `<p>${safe}</p>`;
         chatFeed.appendChild(bubble);
     }
 
@@ -318,7 +330,7 @@ document.addEventListener("DOMContentLoaded", () => {
                             chatFeed.appendChild(botBubble);
                         }
                         accumulatedResponse += data.content;
-                        textParagraph.innerHTML = accumulatedResponse.replace(/\n/g, "<br>");
+                        textParagraph.innerHTML = sanitizeHTML(accumulatedResponse).replace(/\n/g, "<br>");
                         scrollToBottom();
                     } else if (data.type === "itinerary") {
                         itinerary = data.content;
@@ -345,9 +357,9 @@ document.addEventListener("DOMContentLoaded", () => {
             console.error(err);
             if (finalStatus) finalStatus.remove();
             if (botBubble) {
-                textParagraph.innerHTML += `<br><span style="color: #ef4444;"><i class="fa-solid fa-triangle-exclamation"></i> <strong>Error:</strong> ${err.message}</span>`;
+                textParagraph.innerHTML += `<br><span style="color: #ef4444;"><i class="fa-solid fa-triangle-exclamation"></i> <strong>Error:</strong> ${sanitizeHTML(err.message)}</span>`;
             } else {
-                appendBubble(`<i class="fa-solid fa-triangle-exclamation" style="color: #ef4444;"></i> <strong>Error:</strong> ${err.message}`, "bot");
+                appendBubble(`<i class="fa-solid fa-triangle-exclamation" style="color: #ef4444;"></i> <strong>Error:</strong> ${sanitizeHTML(err.message)}`, "bot");
             }
             throw err;
         }
@@ -374,8 +386,8 @@ document.addEventListener("DOMContentLoaded", () => {
         const msg = userInput.value.trim();
         if (!msg) return;
 
-        // Render user bubble
-        appendBubble(msg, "user");
+        // Render user bubble (sanitized)
+        appendBubble(sanitizeHTML(msg), "user");
         userInput.value = "";
         userInput.style.height = "auto";
 
@@ -895,7 +907,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const duration = opt.duration || "Varies";
             const price = opt.price || "Check online";
             const details = opt.details || opt.departure || "Regular schedules apply";
-            const arrival = opt.arrival ? `<p class="transport-detail"><i class="fa-solid fa-flag-checkered"></i> Arrives: ${opt.arrival}</p>` : "";
+            const arrival = opt.arrival || "";
 
             const maxLen = 100;
             let displayDetails = details;
@@ -906,17 +918,17 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             card.innerHTML = `
-                <div class="transport-mode-badge"><i class="fa-solid ${mode.icon}"></i></div>
-                <h4 class="transport-name">${title}</h4>
-                <p class="transport-detail"><i class="fa-solid fa-clock"></i> ${duration}</p>
-                ${arrival}
+                <div class="transport-mode-badge"><i class="fa-solid ${sanitizeHTML(mode.icon)}"></i></div>
+                <h4 class="transport-name">${sanitizeHTML(title)}</h4>
+                <p class="transport-detail"><i class="fa-solid fa-clock"></i> ${sanitizeHTML(duration)}</p>
+                ${arrival ? `<p class="transport-detail"><i class="fa-solid fa-flag-checkered"></i> Arrives: ${sanitizeHTML(opt.arrival)}</p>` : ""}
                 <p class="transport-detail transport-desc-p">
-                    <span class="desc-text">${displayDetails}</span>
+                    <span class="desc-text">${sanitizeHTML(displayDetails)}</span>
                     ${showViewMore ? ` <span class="view-more-link">View More</span>` : ""}
                 </p>
                 <div class="transport-price-row">
-                    <span class="transport-price">${price}</span>
-                    ${opt.link ? `<a href="${opt.link}" target="_blank" class="details-link">Book Now <i class="fa-solid fa-arrow-up-right-from-square"></i></a>` : ""}
+                    <span class="transport-price">${sanitizeHTML(price)}</span>
+                    ${opt.link ? `<a href="${sanitizeHTML(opt.link)}" target="_blank" rel="noopener noreferrer" class="details-link">Book Now <i class="fa-solid fa-arrow-up-right-from-square"></i></a>` : ""}
                 </div>
             `;
 
@@ -992,7 +1004,7 @@ document.addEventListener("DOMContentLoaded", () => {
             let amenitiesHtml = "";
             if (hotel.amenities && Array.isArray(hotel.amenities)) {
                 hotel.amenities.forEach(am => {
-                    amenitiesHtml += `<span class="amenity-chip">${am}</span>`;
+                    amenitiesHtml += `<span class="amenity-chip">${sanitizeHTML(am)}</span>`;
                 });
             }
 
@@ -1006,23 +1018,23 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             card.innerHTML = `
-                <img src="${hotel.image || 'https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=600&q=80'}" alt="${hotel.name}" class="mini-hotel-img">
+                <img src="${sanitizeHTML(hotel.image || 'https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=600&q=80')}" alt="${sanitizeHTML(hotel.name)}" class="mini-hotel-img">
                 <div class="mini-hotel-body">
                     <div class="mini-hotel-header">
-                        <h4 class="mini-hotel-name">${hotel.name}</h4>
+                        <h4 class="mini-hotel-name">${sanitizeHTML(hotel.name)}</h4>
                         <div class="hotel-stars">${starsHtml}</div>
                     </div>
-                    <p class="stay-loc"><i class="fa-solid fa-location-dot"></i> ${hotel.location}</p>
-                    <p class="mini-hotel-price">${hotel.price} <span style="font-size: 11px; font-weight: normal; color: var(--text-secondary);">/ night</span></p>
+                    <p class="stay-loc"><i class="fa-solid fa-location-dot"></i> ${sanitizeHTML(hotel.location)}</p>
+                    <p class="mini-hotel-price">${sanitizeHTML(hotel.price)} <span style="font-size: 11px; font-weight: normal; color: var(--text-secondary);">/ night</span></p>
                     <p class="mini-hotel-desc">
-                        <span class="desc-text">${displayDesc}</span>
+                        <span class="desc-text">${sanitizeHTML(displayDesc)}</span>
                         ${showViewMoreHotel ? ` <span class="view-more-link">View More</span>` : ""}
                     </p>
                     <div class="amenities-container">${amenitiesHtml}</div>
                     <div class="stay-footer" style="margin-top: auto; padding-top: 10px;">
-                        <span class="rating-badge"><i class="fa-solid fa-star"></i> ${hotel.rating || 'N/A'}</span>
-                        <span class="reviews-count">${hotel.reviews || ''}</span>
-                        <a href="${hotel.google_maps_link || '#'}" target="_blank" class="details-link">View Details <i class="fa-solid fa-arrow-up-right-from-square"></i></a>
+                        <span class="rating-badge"><i class="fa-solid fa-star"></i> ${sanitizeHTML(hotel.rating || 'N/A')}</span>
+                        <span class="reviews-count">${sanitizeHTML(hotel.reviews || '')}</span>
+                        <a href="${sanitizeHTML(hotel.google_maps_link || '#')}" target="_blank" rel="noopener noreferrer" class="details-link">View Details <i class="fa-solid fa-arrow-up-right-from-square"></i></a>
                     </div>
                 </div>
             `;
@@ -1068,22 +1080,22 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             card.innerHTML = `
-                <span class="famous-dish-badge"><i class="fa-solid fa-fire"></i> ${item.famous_dish || 'Famous Platter'}</span>
-                <img src="${item.image || 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=600&q=80'}" alt="${item.restaurant}" class="mini-hotel-img">
+                <span class="famous-dish-badge"><i class="fa-solid fa-fire"></i> ${sanitizeHTML(item.famous_dish || 'Famous Platter')}</span>
+                <img src="${sanitizeHTML(item.image || 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=600&q=80')}" alt="${sanitizeHTML(item.restaurant)}" class="mini-hotel-img">
                 <div class="mini-hotel-body">
                     <div class="mini-hotel-header" style="margin-top: 8px;">
-                        <h4 class="mini-hotel-name">${item.restaurant}</h4>
-                        <span class="rating-badge"><i class="fa-solid fa-star"></i> ${item.rating || 'N/A'}</span>
+                        <h4 class="mini-hotel-name">${sanitizeHTML(item.restaurant)}</h4>
+                        <span class="rating-badge"><i class="fa-solid fa-star"></i> ${sanitizeHTML(item.rating || 'N/A')}</span>
                     </div>
-                    <p class="stay-loc"><i class="fa-solid fa-location-dot"></i> ${item.address}</p>
-                    <p class="stay-loc" style="margin-top: 4px; color: var(--accent-cyan); font-weight: 500;"><i class="fa-solid fa-tags"></i> Price: ${item.price_range || '$$'}</p>
+                    <p class="stay-loc"><i class="fa-solid fa-location-dot"></i> ${sanitizeHTML(item.address)}</p>
+                    <p class="stay-loc" style="margin-top: 4px; color: var(--accent-cyan); font-weight: 500;"><i class="fa-solid fa-tags"></i> Price: ${sanitizeHTML(item.price_range || '$$')}</p>
                     <p class="mini-hotel-desc">
-                        <span class="desc-text">${displayDesc}</span>
+                        <span class="desc-text">${sanitizeHTML(displayDesc)}</span>
                         ${showViewMoreFood ? ` <span class="view-more-link">View More</span>` : ""}
                     </p>
                     <div class="stay-footer" style="margin-top: auto; padding-top: 10px;">
-                        <span class="reviews-count"><i class="fa-solid fa-map-pin"></i> ${item.distance_note || 'Central'}</span>
-                        <a href="${item.google_maps_link || '#'}" target="_blank" class="details-link">View Details <i class="fa-solid fa-arrow-up-right-from-square"></i></a>
+                        <span class="reviews-count"><i class="fa-solid fa-map-pin"></i> ${sanitizeHTML(item.distance_note || 'Central')}</span>
+                        <a href="${sanitizeHTML(item.google_maps_link || '#')}" target="_blank" rel="noopener noreferrer" class="details-link">View Details <i class="fa-solid fa-arrow-up-right-from-square"></i></a>
                     </div>
                 </div>
             `;
@@ -1121,7 +1133,7 @@ document.addEventListener("DOMContentLoaded", () => {
             let highlightsHtml = "";
             if (spot.highlights && Array.isArray(spot.highlights)) {
                 spot.highlights.forEach(h => {
-                    highlightsHtml += `<span class="highlight-chip">${h}</span>`;
+                    highlightsHtml += `<span class="highlight-chip">${sanitizeHTML(h)}</span>`;
                 });
             }
 
@@ -1135,22 +1147,22 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             card.innerHTML = `
-                <img src="${spot.image || 'https://images.unsplash.com/photo-1488646953014-85cb44e25828?auto=format&fit=crop&w=600&q=80'}" alt="${spot.name}" class="attraction-img">
+                <img src="${sanitizeHTML(spot.image || 'https://images.unsplash.com/photo-1488646953014-85cb44e25828?auto=format&fit=crop&w=600&q=80')}" alt="${sanitizeHTML(spot.name)}" class="attraction-img">
                 <div class="attraction-body">
                     <div class="attraction-header">
-                        <h4 class="attraction-name">${spot.name}</h4>
-                        <span class="entry-fee-badge">${spot.entry_fee || 'Free'}</span>
+                        <h4 class="attraction-name">${sanitizeHTML(spot.name)}</h4>
+                        <span class="entry-fee-badge">${sanitizeHTML(spot.entry_fee || 'Free')}</span>
                     </div>
-                    <p class="stay-loc"><i class="fa-solid fa-location-dot"></i> ${spot.address}</p>
+                    <p class="stay-loc"><i class="fa-solid fa-location-dot"></i> ${sanitizeHTML(spot.address)}</p>
                     <p class="mini-hotel-desc" style="margin: 8px 0;">
-                        <span class="desc-text">${displayDesc}</span>
+                        <span class="desc-text">${sanitizeHTML(displayDesc)}</span>
                         ${showViewMoreSpot ? ` <span class="view-more-link">View More</span>` : ""}
                     </p>
                     <div class="highlights-container">${highlightsHtml}</div>
                     <div class="stay-footer" style="margin-top: auto; padding-top: 10px;">
-                        <span class="rating-badge"><i class="fa-solid fa-star"></i> ${spot.rating || 'N/A'}</span>
-                        <span class="reviews-count">${spot.reviews || ''} reviews</span>
-                        <a href="${spot.google_maps_link || '#'}" target="_blank" class="details-link">View Details <i class="fa-solid fa-arrow-up-right-from-square"></i></a>
+                        <span class="rating-badge"><i class="fa-solid fa-star"></i> ${sanitizeHTML(spot.rating || 'N/A')}</span>
+                        <span class="reviews-count">${sanitizeHTML(spot.reviews || '')} reviews</span>
+                        <a href="${sanitizeHTML(spot.google_maps_link || '#')}" target="_blank" rel="noopener noreferrer" class="details-link">View Details <i class="fa-solid fa-arrow-up-right-from-square"></i></a>
                     </div>
                 </div>
             `;
@@ -1204,13 +1216,13 @@ document.addEventListener("DOMContentLoaded", () => {
                         <div class="day-period-row period-${p}">
                             <div class="period-header">
                                 <span class="period-title">
-                                    <i class="fa-solid ${periodIcons[p]}"></i> ${p.toUpperCase()}${data.time ? ` (${data.time})` : ''}
+                                    <i class="fa-solid ${periodIcons[p]}"></i> ${p.toUpperCase()}${data.time ? ` (${sanitizeHTML(data.time)})` : ''}
                                 </span>
                             </div>
                             <div class="period-body">
-                                ${data.activity ? `<p class="period-activity"><strong><i class="fa-solid fa-map-pin"></i> Activity:</strong> ${data.activity}</p>` : ''}
-                                ${data.food ? `<p class="period-food"><strong><i class="fa-solid fa-cookie-bite"></i> Food/Dining:</strong> ${data.food}</p>` : ''}
-                                ${data.transport ? `<p class="period-transport"><strong><i class="fa-solid fa-route"></i> Transit:</strong> ${data.transport}</p>` : ''}
+                                ${data.activity ? `<p class="period-activity"><strong><i class="fa-solid fa-map-pin"></i> Activity:</strong> ${sanitizeHTML(data.activity)}</p>` : ''}
+                                ${data.food ? `<p class="period-food"><strong><i class="fa-solid fa-cookie-bite"></i> Food/Dining:</strong> ${sanitizeHTML(data.food)}</p>` : ''}
+                                ${data.transport ? `<p class="period-transport"><strong><i class="fa-solid fa-route"></i> Transit:</strong> ${sanitizeHTML(data.transport)}</p>` : ''}
                             </div>
                         </div>
                     `;
@@ -1218,9 +1230,9 @@ document.addEventListener("DOMContentLoaded", () => {
             });
 
             item.innerHTML = `
-                <div class="timeline-node">${dayData.day}</div>
+                <div class="timeline-node">${sanitizeHTML(dayData.day)}</div>
                 <div class="timeline-content-card">
-                    <h4 class="day-header-title">${dayData.title}</h4>
+                    <h4 class="day-header-title">${sanitizeHTML(dayData.title)}</h4>
                     <div class="periods-container">
                         ${periodsHtml}
                     </div>
