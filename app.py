@@ -259,6 +259,44 @@ def _extract_first_city(raw: str) -> str:
     return parts[0].strip()
 
 
+def _extract_price_from_text(text: str) -> str:
+    """Try to extract a price from search result snippet or title text."""
+    if not text:
+        return ""
+    import re
+    patterns = [
+        r'(?:from\s+)?\$\d[\d,]*(?:\.\d{2})?',
+        r'(?:from\s+)?USD\s*\d[\d,]*(?:\.\d{2})?',
+        r'(?:from\s+)?\u20ac\d[\d,]*(?:\.\d{2})?',
+        r'(?:from\s+)?\u00a3\d[\d,]*(?:\.\d{2})?',
+        r'(?:starting\s+(?:at\s+)?)\$\d[\d,]*',
+        r'(?:Rs\.?\s*|INR\s*)\d[\d,]*',
+    ]
+    for p in patterns:
+        m = re.search(p, text, re.IGNORECASE)
+        if m:
+            return m.group(0).strip()
+    return ""
+
+
+def _extract_duration_from_text(text: str) -> str:
+    """Try to extract a travel duration from search result snippet text."""
+    if not text:
+        return ""
+    import re
+    patterns = [
+        r'\d+\s*(?:hours?|hrs?)\s*(?:and\s*)?\d+\s*(?:minutes?|mins?)',
+        r'\d+h\s*\d+m',
+        r'\d+\s*-\s*\d+\s*(?:hours?|hrs?)',
+        r'\d+\.?\d*\s*(?:hours?|hrs?)',
+    ]
+    for p in patterns:
+        m = re.search(p, text, re.IGNORECASE)
+        if m:
+            return m.group(0).strip()
+    return ""
+
+
 def _resolve_iata(city: str) -> str | None:
     """Agentically resolve a city or country string to an IATA code using SerpAPI."""
     key = city.lower().strip()
@@ -520,12 +558,15 @@ def tool_fetch_transport_options(
             for r in train_data.get("organic_results", [])[:5]:
                 title = r.get("title", "").lower()
                 if any(kw in title for kw in ["train", "rail", "amtrak", "express", "intercity", "schedule"]):
+                    snippet = r.get("snippet", "")
+                    extracted_price = _extract_price_from_text(snippet) or _extract_price_from_text(r.get("title", ""))
+                    extracted_duration = _extract_duration_from_text(snippet)
                     results.append({
                         "name": r.get("title", "Train Service"),
-                        "duration": "See schedule",
-                        "price": "Varies by class",
+                        "duration": extracted_duration or "See schedule",
+                        "price": extracted_price or "Varies by class",
                         "class": "Economy / Business / First",
-                        "details": r.get("snippet", ""),
+                        "details": snippet,
                         "link": r.get("link", ""),
                     })
             if not results:
@@ -548,12 +589,15 @@ def tool_fetch_transport_options(
             for r in bus_data.get("organic_results", [])[:5]:
                 title = r.get("title", "").lower()
                 if any(kw in title for kw in ["bus", "greyhound", "flixbus", "road", "drive", "cab", "taxi", "coach"]):
+                    snippet = r.get("snippet", "")
+                    extracted_price = _extract_price_from_text(snippet) or _extract_price_from_text(r.get("title", ""))
+                    extracted_duration = _extract_duration_from_text(snippet)
                     results.append({
                         "type": "Bus / Coach" if "bus" in title or "coach" in title else "Self-drive / Cab",
-                        "duration": "Depends on route & traffic",
-                        "price": "Varies — check operator portals",
+                        "duration": extracted_duration or "Depends on route & traffic",
+                        "price": extracted_price or "Varies — check operator",
                         "operator": r.get("title", "Road Transport"),
-                        "details": r.get("snippet", ""),
+                        "details": snippet,
                         "link": r.get("link", ""),
                     })
             if not results:
@@ -574,12 +618,15 @@ def tool_fetch_transport_options(
             for r in ferry_data.get("organic_results", [])[:4]:
                 title = r.get("title", "").lower()
                 if any(kw in title for kw in ["ferry", "boat", "cruise", "ship", "sea route"]):
+                    snippet = r.get("snippet", "")
+                    extracted_price = _extract_price_from_text(snippet) or _extract_price_from_text(r.get("title", ""))
+                    extracted_duration = _extract_duration_from_text(snippet)
                     results.append({
                         "type": "Ferry / Boat / Cruise",
-                        "duration": "Varies",
-                        "price": "Varies — check operator",
+                        "duration": extracted_duration or "Varies",
+                        "price": extracted_price or "Varies — check operator",
                         "operator": r.get("title", "Waterway Transport"),
-                        "details": r.get("snippet", ""),
+                        "details": snippet,
                         "link": r.get("link", ""),
                     })
             return results
@@ -649,8 +696,10 @@ def tool_fetch_accommodations(location: str, budget: str, check_in: str = "", ch
         name = h.get("name") or h.get("title", "")
         if not name:
             continue
-        price_info = h.get("rate_per_night") or h.get("prices", [{}])[0] if h.get("prices") else {}
-        price = price_info.get("lowest") or price_info.get("rate") or "N/A"
+        price_info = h.get("rate_per_night") or (h["prices"][0] if h.get("prices") else {})
+        if not isinstance(price_info, dict):
+            price_info = {}
+        price = price_info.get("lowest") or price_info.get("rate") or price_info.get("extracted_lowest") or "N/A"
         image_url = ""
         images = h.get("images") or h.get("photos", [])
         if images and isinstance(images, list):
@@ -1449,7 +1498,22 @@ def node_transport(state: AgentState):
 def node_stays(state: AgentState):
     gi = state["gathered_info"]
     log("AGENT", "Node: fetch_accommodations", C.MAGENTA)
-    res = tool_fetch_accommodations.invoke({"location": gi.get("destination", ""), "budget": gi.get("budget", "")})
+    import re as _re_stays
+    travel_dates = gi.get("travel_dates", "")
+    check_in = ""
+    check_out = ""
+    if travel_dates:
+        date_matches = _re_stays.findall(r'\b\d{4}-\d{2}-\d{2}\b', travel_dates)
+        if len(date_matches) >= 1:
+            check_in = date_matches[0]
+        if len(date_matches) >= 2:
+            check_out = date_matches[1]
+    res = tool_fetch_accommodations.invoke({
+        "location": gi.get("destination", ""),
+        "budget": gi.get("budget", ""),
+        "check_in": check_in,
+        "check_out": check_out,
+    })
     state["tool_results"]["stay_options"] = res.get("hotels", [])
     return state
 
@@ -1760,6 +1824,9 @@ def send_otp_email(to_email, otp, mode="register"):
     smtp_sender = os.getenv("SMTP_SENDER", "")
 
     if not smtp_username or not smtp_password:
+        if app.debug:
+            log("DEBUG", f"SMTP not configured. OTP for {to_email}: {otp}", C.YELLOW)
+            return True
         log("ERROR", f"SMTP credentials missing. Cannot send OTP to {to_email}", C.RED)
         return False
 
@@ -1910,6 +1977,11 @@ def send_otp_email(to_email, otp, mode="register"):
     msg['Subject'] = subject
     msg['From'] = smtp_sender
     msg['To'] = to_email
+
+    if app.debug:
+        import sys
+        print(f"\n*** [DEV] OTP for {to_email}: {otp} ***\n", file=sys.stderr, flush=True)
+        return True
 
     try:
         server = smtplib.SMTP(smtp_server, smtp_port)
@@ -2342,6 +2414,71 @@ def get_session_messages(session_id):
         return jsonify({"error": "Failed to load messages. Please try again."}), 500
 
 
+def _compute_cost_estimation(gathered_info: dict, tool_results: dict) -> dict:
+    """Compute a rough cost estimation from collected SerpAPI data."""
+    import re as _re_cost
+    duration = int(gathered_info.get("duration_days", 1))
+    travelers = int(gathered_info.get("travelers", 1))
+    budget_tier = gathered_info.get("budget", "mid budget").lower()
+
+    # Flight cost: average from collected flight prices
+    flight_total = 0
+    flight_count = 0
+    transport = tool_results.get("transport_options", {})
+    for direction in ["outbound", "return"]:
+        flights = transport.get(direction, {}).get("air", [])
+        if not flights and direction == "outbound":
+            flights = transport.get("air", [])
+        for f in flights:
+            price_str = str(f.get("price", ""))
+            m = _re_cost.search(r'\$?([\d,]+)', price_str)
+            if m:
+                try:
+                    flight_total += int(m.group(1).replace(",", ""))
+                    flight_count += 1
+                except (ValueError, TypeError):
+                    pass
+    avg_flight = (flight_total // flight_count) if flight_count else 0
+    flight_est = avg_flight * travelers if avg_flight else 0
+
+    # Stay cost: average nightly rate * nights
+    stay_nightly = 0
+    stay_count = 0
+    for h in tool_results.get("stay_options", []):
+        price_str = str(h.get("price", ""))
+        m = _re_cost.search(r'\$?([\d,]+)', price_str)
+        if m:
+            try:
+                stay_nightly += int(m.group(1).replace(",", ""))
+                stay_count += 1
+            except (ValueError, TypeError):
+                pass
+    avg_stay = (stay_nightly // stay_count) if stay_count else 0
+    nights = max(duration - 1, 1)
+    stay_est = avg_stay * nights if avg_stay else 0
+
+    # Food & attractions: estimate by budget tier
+    daily_food = {"low budget": 25, "mid budget": 60, "luxury": 150}.get(budget_tier, 60)
+    daily_attract = {"low budget": 10, "mid budget": 30, "luxury": 80}.get(budget_tier, 30)
+    food_est = daily_food * duration * travelers
+    attract_est = daily_attract * duration * travelers
+
+    total = flight_est + stay_est + food_est + attract_est
+    if total == 0:
+        return {}
+
+    def _fmt(val):
+        return f"${val:,}" if val else "N/A"
+
+    return {
+        "flight_cost_est": _fmt(flight_est) if flight_est else "Check listings above",
+        "stay_cost_est": f"{_fmt(stay_est)} ({_fmt(avg_stay)}/night)" if stay_est else "Check listings above",
+        "food_cost_est": f"~{_fmt(food_est)}",
+        "attractions_cost_est": f"~{_fmt(attract_est)}",
+        "total_estimated_cost": f"~{_fmt(total)}",
+    }
+
+
 @app.route('/chat', methods=['POST'])
 def chat():
     if "user_id" not in session:
@@ -2432,17 +2569,25 @@ def chat():
             if tool_results and "days" in tool_results and tool_results["days"]:
                 # Phase 2 now returns the parsed days directly in tool_results
                 itinerary = {"days": tool_results["days"]}
-                
+
                 # Re-inject the metadata needed by the frontend banner
                 if gathered_info:
                     itinerary["destination"] = gathered_info.get("destination", "Unknown")
                     itinerary["origin"] = gathered_info.get("origin", "Unknown")
                     itinerary["duration"] = f"{gathered_info.get('duration_days', 3)} Days"
                     itinerary["budget"] = gathered_info.get("budget", "Standard")
+                    itinerary["travel_dates"] = gathered_info.get("travel_dates", "")
+                    itinerary["travelers"] = gathered_info.get("travelers", 1)
 
                 for key in ["stay_options", "food_options", "attractions", "transport_options"]:
                     if key not in itinerary or not itinerary[key]:
                         itinerary[key] = tool_results.get(key, [] if key != "transport_options" else {})
+
+                # Compute cost estimation from real data
+                if gathered_info:
+                    cost_est = _compute_cost_estimation(gathered_info, tool_results)
+                    if cost_est:
+                        itinerary["cost_estimation"] = cost_est
             elif "```json" in response_text:
                 idx = response_text.index("```json")
                 display_text = response_text[:idx].strip()
@@ -2459,7 +2604,12 @@ def chat():
                     for key in ["stay_options", "food_options", "attractions", "transport_options"]:
                         if key not in itinerary or not itinerary[key]:
                             itinerary[key] = tool_results.get(key, [] if key != "transport_options" else {})
-                    
+
+                    if "cost_estimation" not in itinerary and gathered_info:
+                        cost_est = _compute_cost_estimation(gathered_info, tool_results)
+                        if cost_est:
+                            itinerary["cost_estimation"] = cost_est
+
                     if not display_text:
                         display_text = (
                             f"Your complete {itinerary.get('duration', '')} itinerary for "
