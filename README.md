@@ -31,7 +31,7 @@ User (Browser)
 3. SerpAPI fetches real-time flights, hotels, restaurants, and attractions — all in parallel
 4. Gemini Flash generates the day-by-day itinerary in parallel chunks (Groq as fallback)
 5. Frontend renders the itinerary with interactive cards, timeline, and PDF export
-6. All prices displayed in INR (₹) for Indian users
+6. All prices displayed in USD ($) for international users
 
 ---
 
@@ -156,7 +156,7 @@ START
 
 **Multi-City Destination Parsing (`_extract_first_city`):** When the LLM sends compound destinations like `"USA (New York, Washington D.C., San Francisco)"`, the resolver extracts the first city (`"New York"`) using regex before IATA lookup. This runs in `_resolve_iata`, `tool_check_route_feasibility`, and `tool_fetch_transport_options` — without it, all transport searches would fail for multi-city trips.
 
-**Currency:** All SerpAPI queries (Google Flights, Google Hotels) use `currency: INR` and `gl: in`, so prices are returned in Indian Rupees (₹). Flight prices are formatted with the ₹ symbol and comma separators (e.g., `₹14,500`). Budget estimation prompts also use INR amounts.
+**Currency:** All SerpAPI queries (Google Flights, Google Hotels) use `currency: USD` and `gl: us`, so prices are returned in US Dollars ($). Flight prices are formatted with the $ symbol and comma separators (e.g., `$1,450`). Budget estimation prompts also use USD amounts.
 
 ### Agent Memory & Context Management
 
@@ -558,7 +558,7 @@ Push to GitHub
 | **N/A Data Filtering**     | Backend + frontend filter out unavailable services    |
 | **Error Resilience**       | LLM retry logic (4 Gemini + 3 Groq attempts)         |
 | **Input Parsing**          | Multi-city destination extraction for IATA resolution |
-| **Localization**           | INR currency for flights, hotels, and budget prompts  |
+| **Localization**           | USD currency for flights, hotels, and budget prompts  |
 | **12-Factor App**          | Config from environment, stateless processes          |
 | **Infrastructure as Code** | docker-compose.yml, nginx config, CI YAML             |
 

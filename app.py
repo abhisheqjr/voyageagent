@@ -414,9 +414,9 @@ def _fetch_flights_serpapi(dep_code: str, arr_code: str, date: str) -> list:
         "arrival_id":   arr_code,
         "outbound_date": date,
         "type": "2",          # 2 = one-way (fixes the 400 error caused by missing return_date)
-        "currency": "INR",
+        "currency": "USD",
         "hl": "en",
-        "gl": "in",
+        "gl": "us",
     }
 
     try:
@@ -443,7 +443,7 @@ def _fetch_flights_serpapi(dep_code: str, arr_code: str, date: str) -> list:
             results.append({
                 "airline":   f"{airline} ({flight_type})",
                 "duration":  duration,
-                "price":     f"₹{price:,}" if isinstance(price, (int, float)) else str(price),
+                "price":     f"${price:,}" if isinstance(price, (int, float)) else str(price),
                 "departure": dep_time,
                 "arrival":   arr_time,
                 "link":      f"https://www.google.com/travel/flights?q=Flights+from+{dep_code}+to+{arr_code}+on+{date}",
@@ -513,27 +513,27 @@ def tool_fetch_transport_options(
         try:
             train_data = serpapi_search({
                 "engine": "google",
-                "q": f"{origin} to {destination} train schedule fare IRCTC",
-                "hl": "en", "gl": "in", "num": 6,
+                "q": f"{origin} to {destination} train schedule fare",
+                "hl": "en", "gl": "us", "num": 6,
             })
             results = []
             for r in train_data.get("organic_results", [])[:5]:
                 title = r.get("title", "").lower()
-                if any(kw in title for kw in ["train", "rail", "irctc", "express", "rajdhani", "shatabdi", "intercity"]):
+                if any(kw in title for kw in ["train", "rail", "amtrak", "express", "intercity", "schedule"]):
                     results.append({
                         "name": r.get("title", "Train Service"),
                         "duration": "See schedule",
-                        "price": "Varies by class — check IRCTC",
-                        "class": "Sleeper / AC / General",
+                        "price": "Varies by class",
+                        "class": "Economy / Business / First",
                         "details": r.get("snippet", ""),
                         "link": r.get("link", ""),
                     })
             if not results:
-                results.append({"name": f"Train: {origin} to {destination}", "duration": "Check IRCTC / local rail portal", "price": "Varies by class", "class": "Sleeper / AC"})
+                results.append({"name": f"Train: {origin} to {destination}", "duration": "Check local rail portal", "price": "Varies by class", "class": "Economy / Business"})
             return results
         except Exception as e:
             log("WARN", f"Train SerpAPI search error: {e}", C.YELLOW)
-            return [{"name": f"Train: {origin} to {destination}", "duration": "Check IRCTC", "price": "Varies", "class": "N/A"}]
+            return [{"name": f"Train: {origin} to {destination}", "duration": "Check rail portal", "price": "Varies", "class": "N/A"}]
 
     def _search_buses():
         if not buses_available:
@@ -541,15 +541,15 @@ def tool_fetch_transport_options(
         try:
             bus_data = serpapi_search({
                 "engine": "google",
-                "q": f"{origin} to {destination} bus KSRTC road cab taxi route",
-                "hl": "en", "gl": "in", "num": 6,
+                "q": f"{origin} to {destination} bus coach road cab taxi route",
+                "hl": "en", "gl": "us", "num": 6,
             })
             results = []
             for r in bus_data.get("organic_results", [])[:5]:
                 title = r.get("title", "").lower()
-                if any(kw in title for kw in ["bus", "ksrtc", "tnstc", "road", "drive", "cab", "taxi", "coach"]):
+                if any(kw in title for kw in ["bus", "greyhound", "flixbus", "road", "drive", "cab", "taxi", "coach"]):
                     results.append({
-                        "type": "Bus / Cab" if "bus" in title or "ksrtc" in title else "Self-drive / Cab",
+                        "type": "Bus / Coach" if "bus" in title or "coach" in title else "Self-drive / Cab",
                         "duration": "Depends on route & traffic",
                         "price": "Varies — check operator portals",
                         "operator": r.get("title", "Road Transport"),
@@ -635,8 +635,8 @@ def tool_fetch_accommodations(location: str, budget: str, check_in: str = "", ch
         "q": f"hotels in {location}",
         "check_in_date": check_in or default_in,
         "check_out_date": check_out or default_out,
-        "currency": "INR",
-        "gl": "in",
+        "currency": "USD",
+        "gl": "us",
         "hl": "en",
     }
     data = serpapi_search(params)
@@ -1075,11 +1075,11 @@ The current local date is: {today_str}.
 
 ## BUDGET DESIGN RULES:
 - If the user says "low", "medium/mid", "luxury" budget, you must dynamically decide what the budget threshold is for the specific origin to destination combination:
-  - Estimate the flight cost (e.g., Kochi to Paris flight is typically ₹40,000-₹75,000 round trip).
-  - Define local daily allowances (Low: ₹2,500-₹4,000/day, Mid: ₹8,000-₹15,000/day, Luxury: ₹25,000+/day).
-  - Calculate a realistic target limit (e.g., for a 4-day low-budget trip to Paris from Kochi, the budget might be ~₹65,000-₹85,000 total including flights, whereas a luxury trip would be ₹2,50,000+).
-- If the user specifies a particular total budget (e.g., "₹80,000 total"), select hotel, food, and activities such that the total estimated cost fits strictly within that range.
-- Provide a clear cost estimation breakdown in the final JSON.
+  - Estimate the flight cost (e.g., New York to Paris flight is typically $400-$900 round trip).
+  - Define local daily allowances (Low: $30-$60/day, Mid: $100-$200/day, Luxury: $300+/day).
+  - Calculate a realistic target limit (e.g., for a 4-day low-budget trip to Paris from New York, the budget might be ~$800-$1,200 total including flights, whereas a luxury trip would be $3,000+).
+- If the user specifies a particular total budget (e.g., "$2,000 total"), select hotel, food, and activities such that the total estimated cost fits strictly within that range.
+- Provide a clear cost estimation breakdown in the final JSON. All costs must be in USD ($).
 
 ## INTERESTS & SUGGESTIONS MATCHING RULES:
 - Carefully read every detail in the "interests" field — it contains the user's explicit activity wishes, restaurants, dishes, places, and plans.
@@ -1119,11 +1119,11 @@ Only include the following fields in the final JSON:
   "travel_dates": "Month Year",
   "travelers": 2,
   "cost_estimation": {
-    "flight_cost_est": "₹X total",
-    "stay_cost_est": "₹Y total (₹Z/night)",
-    "food_cost_est": "₹W total",
-    "attractions_cost_est": "₹V total",
-    "total_estimated_cost": "₹Total"
+    "flight_cost_est": "$X total",
+    "stay_cost_est": "$Y total ($Z/night)",
+    "food_cost_est": "$W total",
+    "attractions_cost_est": "$V total",
+    "total_estimated_cost": "$Total"
   },
   "days": [
     // Output the detailed days structure returned by the generate_detailed_plan tool call.
