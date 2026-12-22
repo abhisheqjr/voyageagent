@@ -29,6 +29,16 @@ app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = os.getenv("FLASK_ENV") == "production"
 
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
+limiter = Limiter(get_remote_address, app=app, default_limits=[], storage_uri="memory://")
+
+@app.errorhandler(429)
+def ratelimit_handler(e):
+    return jsonify({"error": "Too many requests. Please slow down and try again."}), 429
+
+OTP_EXPIRY_SECONDS = 600
+
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 SERPAPI_API_KEY = os.getenv("SERPAPI_API_KEY")
 
@@ -1761,6 +1771,7 @@ def home():
     return render_template('index.html')
 
 @app.route('/login', methods=['GET', 'POST'])
+@limiter.limit("10/minute", methods=["POST"])
 def login():
     if request.method == 'POST':
         data = request.get_json() or {}
@@ -1996,6 +2007,7 @@ def send_otp_email(to_email, otp, mode="register"):
         return False
 
 @app.route('/register/send-otp', methods=['POST'])
+@limiter.limit("5/minute")
 def register_send_otp():
     data = request.get_json() or {}
     username = data.get("username", "").strip()
@@ -2025,6 +2037,7 @@ def register_send_otp():
     # Generate OTP (cryptographically secure)
     otp = str(secrets.randbelow(900000) + 100000)
     session["reg_otp"] = otp
+    session["reg_otp_created"] = time.time()
     session["reg_otp_attempts"] = 0
     session["reg_email"] = email
     session["reg_username"] = username
@@ -2047,11 +2060,16 @@ def register_verify_otp():
         session.pop("reg_otp", None)
         return jsonify({"error": "Too many failed attempts. Please request a new OTP."}), 429
 
+    otp_created = session.get("reg_otp_created", 0)
+    if time.time() - otp_created > OTP_EXPIRY_SECONDS:
+        session.pop("reg_otp", None)
+        return jsonify({"error": "OTP has expired. Please request a new one."}), 400
+
     saved_otp = session.get("reg_otp")
     if not saved_otp or saved_otp != otp:
         session["reg_otp_attempts"] = attempts + 1
         remaining = 5 - (attempts + 1)
-        return jsonify({"error": f"Invalid or expired OTP. {remaining} attempts remaining."}), 400
+        return jsonify({"error": f"Invalid OTP. {remaining} attempts remaining."}), 400
 
     username = session.get("reg_username")
     email = session.get("reg_email")
@@ -2092,6 +2110,7 @@ def register_verify_otp():
         return jsonify({"error": "Database error. Please try again."}), 500
 
 @app.route('/forgot-password/send-otp', methods=['POST'])
+@limiter.limit("5/minute")
 def forgot_password_send_otp():
     data = request.get_json() or {}
     email = data.get("email", "").strip().lower()
@@ -2119,6 +2138,7 @@ def forgot_password_send_otp():
     # Generate OTP (cryptographically secure)
     otp = str(secrets.randbelow(900000) + 100000)
     session["forgot_otp"] = otp
+    session["forgot_otp_created"] = time.time()
     session["forgot_otp_attempts"] = 0
     session["forgot_email"] = email
     session["forgot_otp_verified"] = False
@@ -2140,11 +2160,16 @@ def forgot_password_verify_otp():
         session.pop("forgot_otp", None)
         return jsonify({"error": "Too many failed attempts. Please request a new OTP."}), 429
 
+    otp_created = session.get("forgot_otp_created", 0)
+    if time.time() - otp_created > OTP_EXPIRY_SECONDS:
+        session.pop("forgot_otp", None)
+        return jsonify({"error": "OTP has expired. Please request a new one."}), 400
+
     saved_otp = session.get("forgot_otp")
     if not saved_otp or saved_otp != otp:
         session["forgot_otp_attempts"] = attempts + 1
         remaining = 5 - (attempts + 1)
-        return jsonify({"error": f"Invalid or expired OTP. {remaining} attempts remaining."}), 400
+        return jsonify({"error": f"Invalid OTP. {remaining} attempts remaining."}), 400
 
     session["forgot_otp_verified"] = True
     return jsonify({"status": "success", "message": "OTP verified successfully."}), 200
@@ -2210,6 +2235,7 @@ def get_account_details():
         return jsonify({"error": "Database error."}), 500
 
 @app.route('/api/account/send-otp', methods=['POST'])
+@limiter.limit("5/minute")
 def account_send_otp():
     if "user_id" not in session:
         return jsonify({"error": "Unauthorized"}), 401
@@ -2241,6 +2267,7 @@ def account_send_otp():
     # Generate OTP (cryptographically secure)
     otp = str(secrets.randbelow(900000) + 100000)
     session["update_otp"] = otp
+    session["update_otp_created"] = time.time()
     session["update_otp_attempts"] = 0
     session["update_username"] = username
     session["update_password_hash"] = hash_password(password) if password else ""
@@ -2267,11 +2294,16 @@ def account_verify_otp():
         session.pop("update_otp", None)
         return jsonify({"error": "Too many failed attempts. Please request a new OTP."}), 429
 
+    otp_created = session.get("update_otp_created", 0)
+    if time.time() - otp_created > OTP_EXPIRY_SECONDS:
+        session.pop("update_otp", None)
+        return jsonify({"error": "OTP has expired. Please request a new one."}), 400
+
     saved_otp = session.get("update_otp")
     if not saved_otp or saved_otp != otp:
         session["update_otp_attempts"] = attempts + 1
         remaining = 5 - (attempts + 1)
-        return jsonify({"error": f"Invalid or expired OTP. {remaining} attempts remaining."}), 400
+        return jsonify({"error": f"Invalid OTP. {remaining} attempts remaining."}), 400
 
     update_username = session.get("update_username")
     update_password_hash = session.get("update_password_hash")
@@ -2480,6 +2512,7 @@ def _compute_cost_estimation(gathered_info: dict, tool_results: dict) -> dict:
 
 
 @app.route('/chat', methods=['POST'])
+@limiter.limit("20/minute")
 def chat():
     if "user_id" not in session:
         return jsonify({"error": "Unauthorized"}), 401

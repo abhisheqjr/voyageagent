@@ -11,3 +11,4 @@ langgraph
 pydantic
 gunicorn
 bcrypt
+flask-limiter
