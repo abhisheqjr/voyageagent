@@ -49,7 +49,10 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
+import threading
+
 # Adaptive rate limit for Groq — used as fallback if Gemini is unavailable
+_groq_lock = threading.Lock()
 _groq_chunk_delay = int(os.getenv("GROQ_CHUNK_DELAY", "62"))
 _groq_max_tokens = int(os.getenv("GROQ_MAX_TOKENS", "950"))
 _groq_chunk_size = int(os.getenv("GROQ_CHUNK_SIZE", "5"))
@@ -116,6 +119,7 @@ def validate_password(password: str) -> str | None:
 # ─────────────────────────────────────────────
 import uuid as _uuid
 
+_local_storage_lock = threading.Lock()
 _local_users = {}
 _local_sessions = {}   # session_id -> {id, title, user_id, summary, travel_plan, gathered_info, created_at, messages: []}
 # ─────────────────────────────────────────────
@@ -199,6 +203,7 @@ def serpapi_search(params: dict) -> dict:
 # AGENTIC IATA RESOLVER (replaces hardcoded map)
 # ─────────────────────────────────────────────────────────────────────────────
 
+_iata_cache_lock = threading.Lock()
 _IATA_CACHE = {}
 
 # Pre-defined mapping for extremely common cities to avoid network calls and timeouts
@@ -338,8 +343,9 @@ def _resolve_iata(city: str) -> str | None:
     if key in COMMON_CITY_IATA:
         return COMMON_CITY_IATA[key]
         
-    if key in _IATA_CACHE:
-        return _IATA_CACHE[key]
+    with _iata_cache_lock:
+        if key in _IATA_CACHE:
+            return _IATA_CACHE[key]
         
     if not SERPAPI_API_KEY:
         log("WARN", "SerpAPI key missing. Cannot resolve IATA.", C.YELLOW)
@@ -360,16 +366,18 @@ def _resolve_iata(city: str) -> str | None:
             if ans and len(ans) == 3 and ans.isalpha():
                 code = ans.upper()
                 code = METRO_TO_AIRPORT.get(code, code)
-                _IATA_CACHE[key] = code
+                with _iata_cache_lock:
+                    _IATA_CACHE[key] = code
                 return code
-                
+
             # 2. Regex fallback on snippets
             snippets = " ".join([x.get("snippet", "") for x in data.get("organic_results", [])])
             m = re.search(r'(?i)\bIATA[^\w]*([A-Z]{3})\b', snippets)
             if m:
                 code = m.group(1).upper()
                 code = METRO_TO_AIRPORT.get(code, code)
-                _IATA_CACHE[key] = code
+                with _iata_cache_lock:
+                    _IATA_CACHE[key] = code
                 return code
                 
         return None
@@ -1003,17 +1011,19 @@ Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","a
                 days = _extract_days_json(content)
                 if days:
                     log("OK", f"Chunk days {chunk_start}-{chunk_end}: parsed {len(days)} days via Groq (attempt {attempt+1})", C.GREEN)
-                    if not _groq_hit_otpm and _groq_chunk_delay > 10:
-                        _groq_chunk_delay = 2
+                    with _groq_lock:
+                        if not _groq_hit_otpm and _groq_chunk_delay > 10:
+                            _groq_chunk_delay = 2
                     return days
                 log("WARN", f"Chunk days {chunk_start}-{chunk_end}: Groq no valid days (attempt {attempt+1})", C.YELLOW)
             except Exception as e:
                 err_str = str(e)
                 log("WARN", f"Chunk days {chunk_start}-{chunk_end} Groq error (attempt {attempt+1}): {err_str[:200]}", C.YELLOW)
                 if "rate_limit" in err_str or "429" in err_str:
-                    _groq_hit_otpm = True
-                    _groq_chunk_delay = max(_groq_chunk_delay, 62)
-                    wait = _groq_chunk_delay * (attempt + 1)
+                    with _groq_lock:
+                        _groq_hit_otpm = True
+                        _groq_chunk_delay = max(_groq_chunk_delay, 62)
+                        wait = _groq_chunk_delay * (attempt + 1)
                     log("INFO", f"Groq rate limited — waiting {wait}s before retry...", C.CYAN)
                     time.sleep(wait)
         return []
@@ -1054,7 +1064,9 @@ Schema: [{{"day":{chunk_start},"title":"...","morning":{{"time":"08:00-12:00","a
         prior_summary = ""
         for chunk_start, chunk_end in chunks:
             if chunk_start > 1:
-                time.sleep(_groq_chunk_delay if not GEMINI_API_KEY else 2)
+                with _groq_lock:
+                    delay = _groq_chunk_delay
+                time.sleep(delay if not GEMINI_API_KEY else 2)
             log("INFO", f"Generating days {chunk_start}-{chunk_end} of {duration_days}...", C.CYAN)
             chunk_days = _generate_chunk(chunk_start, chunk_end, prior_summary)
             all_days.extend(chunk_days)
@@ -1797,14 +1809,15 @@ def login():
             return jsonify({"error": "Email and password are required."}), 400
 
         if not supabase:
-            local_user = _local_users.get(email)
-            if local_user and verify_password(password, local_user["password_hash"]):
-                session["user_id"] = local_user["id"]
-                session["username"] = local_user["username"]
-                session["just_logged_in"] = True
-                if not local_user["password_hash"].startswith(("$2b$", "$2a$")):
-                    local_user["password_hash"] = hash_password(password)
-                return jsonify({"status": "success"}), 200
+            with _local_storage_lock:
+                local_user = _local_users.get(email)
+                if local_user and verify_password(password, local_user["password_hash"]):
+                    session["user_id"] = local_user["id"]
+                    session["username"] = local_user["username"]
+                    session["just_logged_in"] = True
+                    if not local_user["password_hash"].startswith(("$2b$", "$2a$")):
+                        local_user["password_hash"] = hash_password(password)
+                    return jsonify({"status": "success"}), 200
             return jsonify({"error": "Invalid email or password."}), 400
 
         try:
@@ -2050,8 +2063,9 @@ def register_send_otp():
             log("ERROR", f"Database error checking email: {e}", C.RED)
             return jsonify({"error": "Database error. Please try again."}), 500
     else:
-        if email in _local_users:
-            return jsonify({"error": "Email address already registered."}), 400
+        with _local_storage_lock:
+            if email in _local_users:
+                return jsonify({"error": "Email address already registered."}), 400
 
     # Generate OTP (cryptographically secure)
     otp = str(secrets.randbelow(900000) + 100000)
@@ -2099,7 +2113,8 @@ def register_verify_otp():
 
     if not supabase:
         new_id = str(_uuid.uuid4())
-        _local_users[email] = {"id": new_id, "username": username, "email": email, "password_hash": password_hash}
+        with _local_storage_lock:
+            _local_users[email] = {"id": new_id, "username": username, "email": email, "password_hash": password_hash}
         session.clear()
         session["user_id"] = new_id
         session["username"] = username
@@ -2148,8 +2163,9 @@ def forgot_password_send_otp():
             log("ERROR", f"Forgot password db check error: {e}", C.RED)
             return jsonify({"error": "Database error."}), 500
     else:
-        if email in _local_users:
-            user_found = True
+        with _local_storage_lock:
+            if email in _local_users:
+                user_found = True
 
     if not user_found:
         log("INFO", f"Forgot-password request for unregistered email (not disclosed to client)", C.CYAN)
@@ -2218,8 +2234,9 @@ def forgot_password_reset():
         return jsonify({"error": "Session expired. Please start forgot password flow again."}), 400
 
     if not supabase:
-        if email in _local_users:
-            _local_users[email]["password_hash"] = hash_password(password)
+        with _local_storage_lock:
+            if email in _local_users:
+                _local_users[email]["password_hash"] = hash_password(password)
         session.clear()
         return jsonify({"status": "success", "message": "Password reset successfully. Please log in with your new password."}), 200
 
@@ -2243,11 +2260,12 @@ def get_account_details():
     
     if not supabase:
         user_id = session.get("user_id")
-        for u in _local_users.values():
-            if u["id"] == user_id:
-                return jsonify({"username": u["username"], "email": u["email"]}), 200
+        with _local_storage_lock:
+            for u in _local_users.values():
+                if u["id"] == user_id:
+                    return jsonify({"username": u["username"], "email": u["email"]}), 200
         return jsonify({"username": session.get("username", "User"), "email": "unknown"}), 200
-        
+
     try:
         user_id = session.get("user_id")
         res = supabase.table("users").select("username, email").eq("id", user_id).execute()
@@ -2279,10 +2297,11 @@ def account_send_otp():
     user_email = ""
     if not supabase:
         uid = session.get("user_id")
-        for u in _local_users.values():
-            if u["id"] == uid:
-                user_email = u["email"]
-                break
+        with _local_storage_lock:
+            for u in _local_users.values():
+                if u["id"] == uid:
+                    user_email = u["email"]
+                    break
     else:
         try:
             user_id = session.get("user_id")
@@ -2342,12 +2361,13 @@ def account_verify_otp():
 
     if not supabase:
         uid = session.get("user_id")
-        for u in _local_users.values():
-            if u["id"] == uid:
-                u["username"] = update_username
-                if update_password_hash:
-                    u["password_hash"] = update_password_hash
-                break
+        with _local_storage_lock:
+            for u in _local_users.values():
+                if u["id"] == uid:
+                    u["username"] = update_username
+                    if update_password_hash:
+                        u["password_hash"] = update_password_hash
+                    break
         session["username"] = update_username
         session.pop("update_otp", None)
         session.pop("update_username", None)
@@ -2394,7 +2414,8 @@ def get_sessions():
         return jsonify({"error": "Unauthorized"}), 401
     user_id = session.get("user_id")
     if not supabase:
-        user_sessions = [s for s in _local_sessions.values() if s["user_id"] == user_id]
+        with _local_storage_lock:
+            user_sessions = [s for s in _local_sessions.values() if s["user_id"] == user_id]
         user_sessions.sort(key=lambda s: s.get("created_at", ""), reverse=True)
         return jsonify([{k: v for k, v in s.items() if k != "messages"} for s in user_sessions]), 200
     try:
@@ -2411,11 +2432,12 @@ def create_session():
     user_id = session.get("user_id")
     if not supabase:
         sid = str(_uuid.uuid4())
-        _local_sessions[sid] = {
-            "id": sid, "title": "New Travel Plan", "user_id": user_id,
-            "summary": None, "travel_plan": None, "gathered_info": None,
-            "created_at": datetime.now().isoformat(), "messages": []
-        }
+        with _local_storage_lock:
+            _local_sessions[sid] = {
+                "id": sid, "title": "New Travel Plan", "user_id": user_id,
+                "summary": None, "travel_plan": None, "gathered_info": None,
+                "created_at": datetime.now().isoformat(), "messages": []
+            }
         return jsonify({"id": sid}), 200
     try:
         res = supabase.table("chat_sessions").insert({"title": "New Travel Plan", "user_id": user_id}).execute()
@@ -2430,9 +2452,10 @@ def delete_session(session_id):
         return jsonify({"error": "Unauthorized"}), 401
     user_id = session.get("user_id")
     if not supabase:
-        s = _local_sessions.get(session_id)
-        if s and s["user_id"] == user_id:
-            del _local_sessions[session_id]
+        with _local_storage_lock:
+            s = _local_sessions.get(session_id)
+            if s and s["user_id"] == user_id:
+                del _local_sessions[session_id]
         return jsonify({"status": "deleted"}), 200
     try:
         verify = supabase.table("chat_sessions").select("user_id").eq("id", session_id).execute()
@@ -2450,14 +2473,15 @@ def get_session_messages(session_id):
         return jsonify({"error": "Unauthorized"}), 401
     user_id = session.get("user_id")
     if not supabase:
-        s = _local_sessions.get(session_id, {})
-        if s.get("user_id") != user_id:
-            return jsonify({"error": "Unauthorized"}), 403
-        return jsonify({
-            "messages": s.get("messages", []),
-            "travel_plan": s.get("travel_plan"),
-            "gathered_info": s.get("gathered_info")
-        }), 200
+        with _local_storage_lock:
+            s = _local_sessions.get(session_id, {})
+            if s.get("user_id") != user_id:
+                return jsonify({"error": "Unauthorized"}), 403
+            return jsonify({
+                "messages": list(s.get("messages", [])),
+                "travel_plan": s.get("travel_plan"),
+                "gathered_info": s.get("gathered_info")
+            }), 200
     try:
         session_res = supabase.table("chat_sessions").select("user_id, travel_plan, gathered_info").eq("id", session_id).execute()
         if not session_res.data or session_res.data[0].get("user_id") != user_id:
@@ -2563,8 +2587,10 @@ def chat():
                 return jsonify({"error": "Unauthorized"}), 403
         except Exception as e:
             log("WARN", f"Session ownership check failed (Supabase may be down): {e}", C.YELLOW)
-    elif not supabase and session_id and session_id in _local_sessions:
-        if _local_sessions[session_id].get("user_id") != user_id:
+    elif not supabase and session_id:
+        with _local_storage_lock:
+            local_sess = _local_sessions.get(session_id)
+        if local_sess and local_sess.get("user_id") != user_id:
             return jsonify({"error": "Unauthorized"}), 403
 
     divider("-", C.CYAN)
@@ -2736,15 +2762,18 @@ def chat():
 
                     except Exception as db_err:
                         log("ERROR", f"Failed to sync to Supabase: {db_err}", C.RED)
-                elif session_id in _local_sessions:
-                    ls = _local_sessions[session_id]
-                    if user_message:
-                        ls["messages"].append({"role": "user", "content": user_message, "created_at": datetime.now().isoformat()})
-                    ls["messages"].append({"role": "assistant", "content": display_text, "created_at": datetime.now().isoformat()})
-                    if itinerary:
-                        ls["travel_plan"] = itinerary
-                    if gathered_info:
-                        ls["gathered_info"] = gathered_info
+                else:
+                    with _local_storage_lock:
+                        ls = _local_sessions.get(session_id)
+                    if ls:
+                        with _local_storage_lock:
+                            if user_message:
+                                ls["messages"].append({"role": "user", "content": user_message, "created_at": datetime.now().isoformat()})
+                            ls["messages"].append({"role": "assistant", "content": display_text, "created_at": datetime.now().isoformat()})
+                            if itinerary:
+                                ls["travel_plan"] = itinerary
+                            if gathered_info:
+                                ls["gathered_info"] = gathered_info
 
             chunk_size = 15
             for i in range(0, len(display_text), chunk_size):
