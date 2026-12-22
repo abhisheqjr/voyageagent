@@ -96,6 +96,21 @@ def verify_password(plain: str, stored: str) -> bool:
     # Reject any non-hashed password — force a password reset instead
     return False
 
+import re as _re_pw
+def validate_password(password: str) -> str | None:
+    """Return an error message if the password is too weak, or None if it passes."""
+    if len(password) < 8:
+        return "Password must be at least 8 characters long."
+    if not _re_pw.search(r'[A-Z]', password):
+        return "Password must contain at least one uppercase letter."
+    if not _re_pw.search(r'[a-z]', password):
+        return "Password must contain at least one lowercase letter."
+    if not _re_pw.search(r'[0-9]', password):
+        return "Password must contain at least one digit."
+    if not _re_pw.search(r'[^A-Za-z0-9]', password):
+        return "Password must contain at least one special character."
+    return None
+
 # ─────────────────────────────────────────────
 # IN-MEMORY LOCAL STORAGE (used when Supabase is offline)
 # ─────────────────────────────────────────────
@@ -2021,6 +2036,10 @@ def register_send_otp():
     if password != confirm_password:
         return jsonify({"error": "Passwords do not match."}), 400
 
+    pw_error = validate_password(password)
+    if pw_error:
+        return jsonify({"error": pw_error}), 400
+
     # Verify if email already registered
     if supabase:
         try:
@@ -2187,6 +2206,10 @@ def forgot_password_reset():
     if password != confirm_password:
         return jsonify({"error": "Passwords do not match."}), 400
 
+    pw_error = validate_password(password)
+    if pw_error:
+        return jsonify({"error": pw_error}), 400
+
     if not session.get("forgot_otp_verified"):
         return jsonify({"error": "Unauthorized. Please verify OTP first."}), 403
 
@@ -2247,6 +2270,11 @@ def account_send_otp():
 
     if not username:
         return jsonify({"error": "Username is required."}), 400
+
+    if password:
+        pw_error = validate_password(password)
+        if pw_error:
+            return jsonify({"error": pw_error}), 400
 
     user_email = ""
     if not supabase:
