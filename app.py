@@ -2118,7 +2118,7 @@ def forgot_password_send_otp():
     if not email:
         return jsonify({"error": "Email address is required."}), 400
 
-    # Verify if email exists in database
+    # Check if email exists — return the same success message either way to prevent enumeration
     user_found = False
     if supabase:
         try:
@@ -2133,7 +2133,8 @@ def forgot_password_send_otp():
             user_found = True
 
     if not user_found:
-        return jsonify({"error": "Email address not found."}), 400
+        log("INFO", f"Forgot-password request for unregistered email (not disclosed to client)", C.CYAN)
+        return jsonify({"status": "success", "message": "If that email is registered, a verification OTP has been sent."}), 200
 
     # Generate OTP (cryptographically secure)
     otp = str(secrets.randbelow(900000) + 100000)
@@ -2145,7 +2146,7 @@ def forgot_password_send_otp():
 
     if not send_otp_email(email, otp, mode="forgot"):
         return jsonify({"error": "Failed to send verification email. Please verify your SMTP settings."}), 500
-    return jsonify({"status": "success", "message": "Verification OTP sent to your email."}), 200
+    return jsonify({"status": "success", "message": "If that email is registered, a verification OTP has been sent."}), 200
 
 @app.route('/forgot-password/verify-otp', methods=['POST'])
 def forgot_password_verify_otp():
